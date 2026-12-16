@@ -1,0 +1,53 @@
+name: Build Spendza
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify logo asset integrity
+        run: echo "985d328e62b337249da09b19ab95a1ac42f4220fda647fa1ca04723002985e7a  app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp" | sha256sum -c -
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Unit tests and debug APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Spendza-debug.apk
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spendza-debug-apk
+          path: dist/Spendza-debug.apk
+
+      - name: Publish release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Spendza debug build #${{ github.run_number }}
+          prerelease: true
+          files: dist/Spendza-debug.apk
+          body: |
+            Debug APK built from commit ${{ github.sha }}.
+            Signed with the standard Android debug key (no release keystore is used).
