@@ -1,0 +1,108 @@
+package com.spendza.app
+
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.spendza.app.data.ThemeMode
+import com.spendza.app.ui.Sp
+import com.spendza.app.ui.SpendzaApp
+import com.spendza.app.ui.SpendzaTheme
+import com.spendza.app.ui.screens.LockScreen
+
+class MainActivity : FragmentActivity() {
+    private val vm: AppViewModel by viewModels()
+    private var unlocked by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val prefs by vm.prefs.collectAsStateWithLifecycle()
+            val p = prefs
+            val dark = when (p?.theme) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                else -> isSystemInDarkTheme()
+            }
+            SpendzaTheme(dark) {
+                Box(Modifier.fillMaxSize().background(Sp.c.bg)) {
+                    if (p != null) {
+                        LaunchedEffect(p.appLock) {
+                            applySecureFlag(p.appLock)
+                            if (!p.appLock) unlocked = true
+                        }
+                        SpendzaApp(vm, onSetLock = ::setLock)
+                        AnimatedVisibility(p.appLock && !unlocked, enter = fadeIn(tween(120)), exit = fadeOut(tween(260))) {
+                            LockScreen(onUnlock = { authenticate("Unlock Spendza") { unlocked = true } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (vm.prefs.value?.appLock == true) unlocked = false
+    }
+
+    /** Hides app content from the recents screen and screenshots while the lock is enabled. */
+    private fun applySecureFlag(on: Boolean) {
+        if (on) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun authenticators(): Int =
+        if (Build.VERSION.SDK_INT >= 30) BIOMETRIC_WEAK or DEVICE_CREDENTIAL else BIOMETRIC_WEAK
+
+    private fun canAuthenticate(): Boolean =
+        BiometricManager.from(this).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS
+
+    private fun authenticate(title: String, onSuccess: () -> Unit) {
+        val prompt = BiometricPrompt(
+            this, ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setAllowedAuthenticators(authenticators())
+            .apply { if (Build.VERSION.SDK_INT < 30) setNegativeButtonText("Cancel") }
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun setLock(enable: Boolean) {
+        if (!enable) { vm.setAppLock(false); return }
+        if (!canAuthenticate()) {
+            Toast.makeText(this, "Set up a fingerprint, face or screen lock in Android settings first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        authenticate("Confirm to turn on app lock") { vm.setAppLock(true); unlocked = true }
+    }
+}
