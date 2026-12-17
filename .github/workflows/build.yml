@@ -15,7 +15,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Verify logo asset integrity
-        run: echo "985d328e62b337249da09b19ab95a1ac42f4220fda647fa1ca04723002985e7a  app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp" | sha256sum -c -
+        run: |
+          echo "160371970ddb0c8c6c46b7e519f793f15a205316639b93f97d73c802a62a15b7  app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp" | sha256sum -c -
+          echo "43dad35c664386484285b4b927e645d80b82c3a2ada7ff58b103b26300619907  app/src/main/res/drawable-nodpi/spendza_logo.webp" | sha256sum -c -
 
       - uses: actions/setup-java@v4
         with:

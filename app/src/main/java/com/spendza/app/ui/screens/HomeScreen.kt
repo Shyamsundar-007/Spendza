@@ -166,10 +166,10 @@ fun HomeScreen(
     val c = Sp.c
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.ic_launcher_foreground), "Spendza logo", Modifier.size(58.dp).offset(x = (-10).dp))
+            Image(painterResource(R.drawable.spendza_logo), "Spendza logo", Modifier.size(44.dp))
             Text(
                 "Spendza", style = MaterialTheme.typography.headlineSmall, color = c.ink,
-                modifier = Modifier.offset(x = (-14).dp).weight(1f),
+                modifier = Modifier.padding(start = 10.dp).weight(1f),
             )
             MonthSelector(month, onMonth)
         }

@@ -63,7 +63,7 @@ fun OnboardingScreen(onStart: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(1f))
-        Image(painterResource(R.drawable.ic_launcher_foreground), "Spendza logo", Modifier.size(230.dp).enter(0))
+        Image(painterResource(R.drawable.spendza_logo), "Spendza logo", Modifier.size(230.dp).enter(0))
         Text("Spendza", style = numStyle(44), color = c.ink, modifier = Modifier.enter(1))
         Gap(6)
         Text("Money, kept quietly.", style = MaterialTheme.typography.bodyLarge, color = c.inkMuted, modifier = Modifier.enter(2))
@@ -88,7 +88,7 @@ fun LockScreen(onUnlock: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(1f))
-        Image(painterResource(R.drawable.ic_launcher_foreground), "Spendza logo", Modifier.size(200.dp))
+        Image(painterResource(R.drawable.spendza_logo), "Spendza logo", Modifier.size(200.dp))
         Text("Spendza is locked", style = numStyle(26), color = c.ink)
         Gap(6)
         Text("Verify it's you to continue.", style = MaterialTheme.typography.bodyMedium, color = c.inkMuted)
