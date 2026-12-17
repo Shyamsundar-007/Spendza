@@ -138,11 +138,18 @@ class RepositoryTest {
         assertEquals("2026-12-01,Expense,Food,123.45,\"'=HYPERLINK(\"\"x\"\"),a\"", csv[1])
     }
 
-    @Test fun sampleDataIsFlaggedAndRemovable() = runBlocking {
+    @Test fun legacySampleRowsRemovableAndRealDataKept() = runBlocking {
         repo.saveTransaction(TransactionEntity(type = TxType.EXPENSE, amountMinor = 100, categoryId = cat("Food").id, epochDay = 1))
-        repo.loadSample(LocalDate.of(2026, 12, 17))
-        assertTrue(allTx().count { it.isSample } > 50)
+        db.transactionDao().insertAll(listOf(TransactionEntity(type = TxType.EXPENSE, amountMinor = 500, categoryId = cat("Food").id, epochDay = 2, note = "old demo", isSample = true)))
+        assertEquals(1, allTx().count { it.isSample })
         repo.removeSample()
         assertEquals(1, allTx().size)
+        assertFalse(allTx().any { it.isSample })
+    }
+
+    @Test fun freshDatabaseHasNoTransactionsAfterSetup() = runBlocking {
+        repo.ensureDefaults()
+        assertEquals(0, allTx().size)
+        assertEquals(0, db.budgetDao().getAll().size)
     }
 }

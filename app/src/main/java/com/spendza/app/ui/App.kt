@@ -273,6 +273,6 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
 
         AnimatedVisibility(
             prefs != null && !p.onboarded && cats != null, enter = fadeIn(), exit = fadeOut(tween(350)),
-        ) { OnboardingScreen { withSample -> vm.finishOnboarding(withSample) } }
+        ) { OnboardingScreen { vm.finishOnboarding() } }
     }
 }

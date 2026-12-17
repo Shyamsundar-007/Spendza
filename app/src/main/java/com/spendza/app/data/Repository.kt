@@ -85,43 +85,7 @@ class Repository(private val db: AppDatabase) {
         }
     }
 
-    // ---- sample data (clearly flagged, removable) ----
-    suspend fun loadSample(today: LocalDate) = db.withTransaction {
-        val byName = cats.getAll().associateBy { it.name }
-        val rnd = java.util.Random(7)
-        val list = mutableListOf<TransactionEntity>()
-        fun add(day: LocalDate, type: TxType, cat: String, amount: Long, note: String) {
-            val c = byName[cat] ?: return
-            if (day.isAfter(today)) return
-            list += TransactionEntity(
-                type = type, amountMinor = amount * 100, categoryId = c.id,
-                epochDay = day.toEpochDay(), note = note, isSample = true,
-            )
-        }
-        for (m in 0..2) {
-            val first = today.minusMonths(m.toLong()).withDayOfMonth(1)
-            add(first, TxType.INCOME, "Regular Income", 58000, "Salary (sample)")
-            add(first.plusDays(4), TxType.INCOME, "Pocket Money", 3000, "Pocket money (sample)")
-        }
-        add(today.minusDays(20), TxType.INCOME, "Gift", 2500, "Birthday gift (sample)")
-        // name, min, max
-        val spend = listOf(
-            Triple("Food", 90, 450), Triple("Food", 90, 450), Triple("Groceries", 250, 1400),
-            Triple("Transport", 40, 300), Triple("Transport", 40, 300), Triple("Shopping", 300, 2200),
-            Triple("Entertainment", 150, 700), Triple("Health", 150, 900), Triple("Personal Care", 120, 600),
-            Triple("Other", 50, 400),
-        )
-        for (d in 0 until 90) {
-            val day = today.minusDays(d.toLong())
-            if (rnd.nextInt(10) < 7) {
-                val (name, lo, hi) = spend[rnd.nextInt(spend.size)]
-                add(day, TxType.EXPENSE, name, (lo + rnd.nextInt(hi - lo)).toLong(), "Sample")
-            }
-            if (d % 30 == 12) add(day, TxType.EXPENSE, "Bills", 1200L + rnd.nextInt(800), "Utilities (sample)")
-        }
-        txs.insertAll(list)
-    }
-
+    // Demo data is no longer generated. Rows flagged isSample by earlier versions can still be removed.
     suspend fun removeSample() = txs.deleteSamples()
 
     // ---- export / backup / restore ----

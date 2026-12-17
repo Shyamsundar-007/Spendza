@@ -119,14 +119,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setTheme(mode: ThemeMode) { viewModelScope.launch { prefsRepo.setTheme(mode) } }
     fun setAppLock(on: Boolean) { viewModelScope.launch { prefsRepo.setAppLock(on) } }
 
-    fun finishOnboarding(withSample: Boolean) = guarded("Could not finish setup") {
-        if (withSample) repo.loadSample(LocalDate.now())
+    fun finishOnboarding() = guarded("Could not finish setup") {
         prefsRepo.setOnboarded()
-    }
-
-    fun loadSample() = guarded("Could not load sample data") {
-        repo.loadSample(LocalDate.now())
-        ok("Sample data added. You can remove it any time in Settings.")
     }
 
     fun removeSample() = guarded("Could not remove sample data") {

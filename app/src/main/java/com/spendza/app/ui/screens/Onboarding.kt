@@ -55,7 +55,7 @@ private fun Feature(icon: ImageVector, title: String, body: String, modifier: Mo
 }
 
 @Composable
-fun OnboardingScreen(onStart: (withSample: Boolean) -> Unit) {
+fun OnboardingScreen(onStart: () -> Unit) {
     val c = Sp.c
     Column(
         Modifier.fillMaxSize().background(c.bg).pointerInput(Unit) { detectTapGestures { } }
@@ -74,14 +74,7 @@ fun OnboardingScreen(onStart: (withSample: Boolean) -> Unit) {
         Gap(16)
         Feature(Icons.Outlined.Savings, "Built for every day", "Fast to add, easy to review, recurring payments handled.", Modifier.enter(5))
         Spacer(Modifier.weight(1f))
-        SpButton("Start fresh", { onStart(false) }, Modifier.fillMaxWidth().enter(6))
-        Gap(10)
-        SpButton("Explore with sample data", { onStart(true) }, Modifier.fillMaxWidth().enter(7), filled = false)
-        Gap(8)
-        Text(
-            "Sample data is clearly labelled and can be removed any time in Settings.",
-            style = MaterialTheme.typography.labelSmall, color = c.inkMuted, textAlign = TextAlign.Center,
-        )
+        SpButton("Start", onStart, Modifier.fillMaxWidth().enter(6))
         Gap(16)
     }
 }

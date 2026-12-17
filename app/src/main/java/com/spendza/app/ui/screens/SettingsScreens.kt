@@ -245,9 +245,10 @@ fun SettingsScreen(
                 SettingRow(Icons.Outlined.Backup, "Back up", "Save everything to a file, optionally password protected", { backupDialog = true })
                 HorizontalDivider(color = c.border)
                 SettingRow(Icons.Outlined.Restore, "Restore from backup", "Replaces the data currently in the app", { restoreLauncher.launch(arrayOf("*/*")) })
-                HorizontalDivider(color = c.border)
-                if (hasSamples) SettingRow(Icons.Outlined.CleaningServices, "Remove sample data", "Deletes only the labelled demo transactions", { vm.removeSample() })
-                else SettingRow(Icons.Outlined.Science, "Load sample data", "Adds clearly labelled demo transactions", { vm.loadSample() })
+                if (hasSamples) {
+                    HorizontalDivider(color = c.border)
+                    SettingRow(Icons.Outlined.CleaningServices, "Remove sample data", "Deletes only transactions flagged as demo data by an earlier version", { vm.removeSample() })
+                }
             }
             Group("About") {
                 SettingRow(Icons.Outlined.Lock, "Spendza $version", "Stored only on this device. No account, no analytics, and the app has no internet permission.")
