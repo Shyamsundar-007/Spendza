@@ -115,7 +115,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- preferences ----
-    fun setCurrency(code: String) { viewModelScope.launch { prefsRepo.setCurrency(code) } }
     fun setTheme(mode: ThemeMode) { viewModelScope.launch { prefsRepo.setTheme(mode) } }
     fun setAppLock(on: Boolean) { viewModelScope.launch { prefsRepo.setAppLock(on) } }
 

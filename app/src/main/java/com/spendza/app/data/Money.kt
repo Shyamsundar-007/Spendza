@@ -5,19 +5,14 @@ import kotlin.math.abs
 
 data class CurrencyInfo(val code: String, val symbol: String, val name: String, val indian: Boolean = false)
 
+/** Spendza supports Indian Rupees only. There is no currency selection or conversion. */
 object Currencies {
-    val all = listOf(
-        CurrencyInfo("INR", "\u20B9", "Indian Rupee", indian = true),
-        CurrencyInfo("USD", "$", "US Dollar"),
-        CurrencyInfo("EUR", "\u20AC", "Euro"),
-        CurrencyInfo("GBP", "\u00A3", "British Pound"),
-        CurrencyInfo("AED", "AED ", "UAE Dirham"),
-        CurrencyInfo("CAD", "CA$", "Canadian Dollar"),
-        CurrencyInfo("AUD", "A$", "Australian Dollar"),
-        CurrencyInfo("SGD", "S$", "Singapore Dollar"),
-    )
+    val INR = CurrencyInfo("INR", "\u20B9", "Indian Rupee", indian = true)
+    val all = listOf(INR)
 
-    fun byCode(code: String): CurrencyInfo = all.firstOrNull { it.code == code } ?: all[0]
+    /** Always returns INR, including for stale preference values saved by older versions. */
+    @Suppress("UNUSED_PARAMETER")
+    fun byCode(code: String): CurrencyInfo = INR
 }
 
 object Money {

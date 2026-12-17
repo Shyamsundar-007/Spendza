@@ -187,8 +187,7 @@ fun SettingsScreen(
     val c = Sp.c
     val ctx = LocalContext.current
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
-    val cur = Currencies.byCode(prefs.currency)
-    var currencyDialog by remember { mutableStateOf(false) }
+    val cur = Currencies.INR
     var backupDialog by remember { mutableStateOf(false) }
     var pendingPassword by remember { mutableStateOf("") }
     val restorePwFor by vm.restorePasswordFor.collectAsState()
@@ -219,8 +218,6 @@ fun SettingsScreen(
                     Gap(12)
                     SegmentedControl(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(prefs.theme), { vm.setTheme(ThemeMode.entries[it]) })
                 }
-                HorizontalDivider(color = c.border)
-                SettingRow(Icons.Outlined.CurrencyExchange, "Currency", cur.code + " \u00B7 " + cur.name, { currencyDialog = true })
             }
         }
 
@@ -255,29 +252,6 @@ fun SettingsScreen(
             }
         }
         Gap(110)
-    }
-
-    if (currencyDialog) {
-        AlertDialog(
-            onDismissRequest = { currencyDialog = false }, containerColor = c.surface,
-            title = { Text("Currency", style = MaterialTheme.typography.headlineSmall, color = c.ink) },
-            text = {
-                LazyColumn(Modifier.height(340.dp)) {
-                    items(Currencies.all, key = { it.code }) { cc ->
-                        Row(
-                            Modifier.fillMaxWidth().pressable { vm.setCurrency(cc.code); currencyDialog = false }.padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(cc.symbol.trim(), style = numStyle(20), color = c.brand, modifier = Modifier.size(width = 44.dp, height = 28.dp))
-                            Text(cc.name + " (" + cc.code + ")", style = MaterialTheme.typography.bodyLarge, color = c.ink, modifier = Modifier.weight(1f))
-                            if (cc.code == prefs.currency) Icon(Icons.Outlined.Check, null, tint = c.brand)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { currencyDialog = false }) { Text("Close", color = c.inkMuted) } },
-        )
     }
 
     if (backupDialog) {

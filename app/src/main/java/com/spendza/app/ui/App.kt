@@ -142,7 +142,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val month by vm.month.collectAsStateWithLifecycle()
     val p: Prefs = prefs ?: Prefs()
-    val cur = Currencies.byCode(p.currency)
+    val cur = Currencies.INR
 
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
