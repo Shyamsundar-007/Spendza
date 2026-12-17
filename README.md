@@ -24,7 +24,7 @@ Implemented and compiled in CI:
 - **Budgets**: overall and per-category limits, warnings and a daily allowance. Budgets repeat every month.
 - **Categories**: defaults plus custom ones. Deleting a custom category moves its transactions to a default category.
 - **Recurring transactions**, generated idempotently (a unique `(recurringId, epochDay)` index prevents duplicates)
-- **Settings**: theme (light / dark / system), currency (Indian lakh grouping for INR), app lock (biometric / device credential), CSV export (with a formula-injection guard), JSON backup and restore with validation and optional AES-256-GCM password protection (PBKDF2), flagged and removable sample data
+- **Settings**: theme (light / dark / system), currency (Indian lakh grouping for INR), app lock (BiometricPrompt), CSV export (with a formula-injection guard), JSON backup and restore with validation and optional AES-256-GCM password protection (PBKDF2), flagged and removable sample data
 - **Onboarding** (start fresh or with sample data) and a **lock screen** (`FLAG_SECURE` while locked)
 
 ## Architecture
