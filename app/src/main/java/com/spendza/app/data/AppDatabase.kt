@@ -45,6 +45,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun loanDao(): LoanDao
 
     companion object {
+        @Volatile private var instance: AppDatabase? = null
+
+        /** One shared instance for the UI and the reminder receivers. */
+        fun get(context: Context): AppDatabase =
+            instance ?: synchronized(this) { instance ?: build(context).also { instance = it } }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "spendza.db")
                 .addMigrations(*MIGRATIONS)

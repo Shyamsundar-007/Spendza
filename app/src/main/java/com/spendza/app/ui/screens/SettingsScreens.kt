@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -182,7 +184,7 @@ private fun PasswordDialog(
 @Composable
 fun SettingsScreen(
     vm: AppViewModel, prefs: Prefs, hasSamples: Boolean,
-    onCategories: () -> Unit, onRecurring: () -> Unit, onSetLock: (Boolean) -> Unit,
+    onCategories: () -> Unit, onRecurring: () -> Unit, onSubscriptions: () -> Unit, onEmis: () -> Unit, onSetLock: (Boolean) -> Unit,
 ) {
     val c = Sp.c
     val ctx = LocalContext.current
@@ -227,6 +229,11 @@ fun SettingsScreen(
                     Icons.Outlined.Fingerprint, "App lock", "Require biometrics or your screen lock to open Spendza",
                     trailing = { SpSwitch(prefs.appLock) { onSetLock(it) } },
                 )
+            }
+            Group("Payments") {
+                SettingRow(Icons.Outlined.Autorenew, "Subscriptions", "Netflix, Spotify and other recurring services", onSubscriptions)
+                HorizontalDivider(color = c.border)
+                SettingRow(Icons.Outlined.AccountBalance, "EMIs & loans", "Loan balances, repayments and your debt-free date", onEmis)
             }
             Group("Manage") {
                 SettingRow(Icons.Outlined.Category, "Categories", "Create, rename, recolour and delete", onCategories)

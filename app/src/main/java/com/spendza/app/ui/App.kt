@@ -75,7 +75,9 @@ import com.spendza.app.ui.screens.CategoriesScreen
 import com.spendza.app.ui.screens.HomeScreen
 import com.spendza.app.ui.screens.OnboardingScreen
 import com.spendza.app.ui.screens.RecurringScreen
+import com.spendza.app.ui.screens.EmiScreen
 import com.spendza.app.ui.screens.SettingsScreen
+import com.spendza.app.ui.screens.SubscriptionsScreen
 import com.spendza.app.ui.screens.TransactionsScreen
 
 enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
@@ -94,6 +96,8 @@ sealed interface SheetTarget {
 
 private const val ROUTE_CATEGORIES = "categories"
 private const val ROUTE_RECURRING = "recurring"
+private const val ROUTE_SUBS = "subscriptions"
+private const val ROUTE_EMIS = "emis"
 
 @Composable
 private fun SpendzaBottomBar(current: String?, onSelect: (AppTab) -> Unit) {
@@ -139,6 +143,10 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
     val txs by vm.transactions.collectAsStateWithLifecycle()
     val budgets by vm.budgets.collectAsStateWithLifecycle()
     val recurring by vm.recurring.collectAsStateWithLifecycle()
+    val subs by vm.subscriptions.collectAsStateWithLifecycle()
+    val subPays by vm.subscriptionPayments.collectAsStateWithLifecycle()
+    val loans by vm.loans.collectAsStateWithLifecycle()
+    val loanPays by vm.loanPayments.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val month by vm.month.collectAsStateWithLifecycle()
     val p: Prefs = prefs ?: Prefs()
@@ -224,6 +232,8 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                         vm, p, hasSamples = txs?.any { it.isSample } == true,
                         onCategories = { nav.navigate(ROUTE_CATEGORIES) },
                         onRecurring = { nav.navigate(ROUTE_RECURRING) },
+                        onSubscriptions = { nav.navigate(ROUTE_SUBS) },
+                        onEmis = { nav.navigate(ROUTE_EMIS) },
                         onSetLock = onSetLock,
                     )
                 }
@@ -248,6 +258,34 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                         RecurringScreen(
                             recurring, cats, cur, onBack = { nav.popBackStack() },
                             onToggle = { r, on -> vm.setRecurringActive(r, on) }, onDelete = { vm.deleteRecurring(it) },
+                        )
+                    }
+                }
+                composable(
+                    ROUTE_SUBS,
+                    enterTransition = { slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(300)) },
+                    popExitTransition = { slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(220)) },
+                ) {
+                    Box(Modifier.navigationBarsPadding()) {
+                        SubscriptionsScreen(
+                            subs, subPays, cats, onBack = { nav.popBackStack() },
+                            onSave = { vm.saveSubscription(it) }, onPay = { vm.markSubscriptionPaid(it) },
+                            onStatus = { id, st -> vm.setSubscriptionStatus(id, st) }, onDelete = { vm.deleteSubscription(it) },
+                            onReminder = { s, on -> vm.setSubscriptionReminder(s, on) },
+                        )
+                    }
+                }
+                composable(
+                    ROUTE_EMIS,
+                    enterTransition = { slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(300)) },
+                    popExitTransition = { slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(220)) },
+                ) {
+                    Box(Modifier.navigationBarsPadding()) {
+                        EmiScreen(
+                            loans, loanPays, cats, onBack = { nav.popBackStack() },
+                            onSave = { vm.saveLoan(it) }, onPay = { vm.payLoan(it) },
+                            onClose = { vm.closeLoan(it) }, onDelete = { vm.deleteLoan(it) },
+                            onReminder = { l, on -> vm.setLoanReminder(l, on) },
                         )
                     }
                 }

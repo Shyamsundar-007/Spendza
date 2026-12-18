@@ -20,8 +20,9 @@ data class UiEvent(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    private val db = AppDatabase.build(app)
+    private val db = AppDatabase.get(app)
     val repo = Repository(db)
+    private val ob = ObligationRepository(db)
     private val prefsRepo = PrefsRepository(app)
 
     private fun <T> Flow<T>.eager(): StateFlow<T?> = stateIn<T?>(viewModelScope, SharingStarted.Eagerly, null)
@@ -32,6 +33,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val budgets: StateFlow<List<BudgetEntity>?> = repo.budgets.eager()
     val recurring: StateFlow<List<RecurringEntity>?> = repo.recurring.eager()
     val prefs: StateFlow<Prefs?> = prefsRepo.flow.eager()
+    val subscriptions: StateFlow<List<SubscriptionEntity>?> = ob.subscriptions.eager()
+    val subscriptionPayments: StateFlow<List<SubscriptionPaymentEntity>?> = ob.subscriptionPayments.eager()
+    val loans: StateFlow<List<LoanEntity>?> = ob.loanList.eager()
+    val loanPayments: StateFlow<List<LoanPaymentEntity>?> = ob.loanPayments.eager()
 
     val month = MutableStateFlow(YearMonth.now())
 
@@ -46,6 +51,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.ensureDefaults()
             repo.processRecurring(LocalDate.now())
+            runCatching { ReminderEngine.refresh(getApplication(), db) }
         }
     }
 
@@ -112,6 +118,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteRecurring(r: RecurringEntity) = guarded("Could not delete") {
         repo.deleteRecurring(r)
         ok("Recurring rule removed. Past transactions are kept.")
+    }
+
+    // ---- subscriptions ----
+    private fun today() = LocalDate.now().toEpochDay()
+    private suspend fun remind() { runCatching { ReminderEngine.refresh(getApplication(), db) } }
+
+    private fun payMessage(r: PayResult, what: String) = when (r) {
+        PayResult.PAID -> ok("Marked as paid and added to your expenses")
+        PayResult.DUPLICATE -> ok("That payment was already recorded")
+        PayResult.TOO_EARLY -> fail("This $what isn't due yet. You can mark it paid within 7 days of the due date.")
+        PayResult.NOT_ACTIVE -> fail("Only active items can be marked as paid")
+        PayResult.NOT_FOUND -> fail("Could not find that item")
+    }
+
+    fun saveSubscription(s: SubscriptionEntity) = guarded("Could not save subscription") {
+        if (s.id == 0L) ob.addSubscription(s) else ob.updateSubscription(s)
+        ok(if (s.id == 0L) "Subscription added" else "Subscription updated")
+        remind()
+    }
+
+    fun markSubscriptionPaid(id: Long) = guarded("Could not record payment") {
+        payMessage(ob.markSubscriptionPaid(id, today()), "payment")
+        remind()
+    }
+
+    fun setSubscriptionStatus(id: Long, status: SubStatus) = guarded("Could not update subscription") {
+        ob.setSubscriptionStatus(id, status, today())
+        ok(when (status) { SubStatus.ACTIVE -> "Subscription active"; SubStatus.PAUSED -> "Subscription paused"; SubStatus.CANCELLED -> "Subscription cancelled" })
+        remind()
+    }
+
+    fun setSubscriptionReminder(s: SubscriptionEntity, on: Boolean) = guarded("Could not update reminder") {
+        ob.updateSubscription(s.copy(reminderOn = on))
+        remind()
+    }
+
+    fun deleteSubscription(id: Long) = guarded("Could not delete subscription") {
+        ob.deleteSubscription(id)
+        ok("Subscription deleted. Payments you already recorded stay in your expenses.")
+    }
+
+    // ---- EMIs / loans ----
+    fun saveLoan(l: LoanEntity) = guarded("Could not save loan") {
+        if (l.id == 0L) ob.addLoan(l) else ob.updateLoan(l)
+        ok(if (l.id == 0L) "EMI added" else "EMI updated")
+        remind()
+    }
+
+    fun payLoan(id: Long) = guarded("Could not record EMI") {
+        payMessage(ob.payLoan(id, today()), "EMI")
+        remind()
+    }
+
+    fun closeLoan(id: Long) = guarded("Could not close loan") {
+        ob.closeLoan(id)
+        ok("Loan closed")
+        remind()
+    }
+
+    fun setLoanReminder(l: LoanEntity, on: Boolean) = guarded("Could not update reminder") {
+        ob.updateLoan(l.copy(reminderOn = on))
+        remind()
+    }
+
+    fun deleteLoan(id: Long) = guarded("Could not delete loan") {
+        ob.deleteLoan(id)
+        ok("Loan deleted. EMIs you already recorded stay in your expenses.")
     }
 
     // ---- preferences ----
