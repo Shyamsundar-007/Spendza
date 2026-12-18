@@ -37,7 +37,7 @@ import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -65,11 +65,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.spendza.app.AppViewModel
+import com.spendza.app.data.AssistantContext
 import com.spendza.app.data.Currencies
+import com.spendza.app.data.IntelInput
 import com.spendza.app.data.Prefs
 import com.spendza.app.data.TransactionEntity
 import com.spendza.app.data.TxType
 import com.spendza.app.ui.screens.AnalyticsScreen
+import com.spendza.app.ui.screens.AssistantScreen
+import com.spendza.app.ui.screens.BackHeader
+import com.spendza.app.ui.screens.IntelligenceScreen
 import com.spendza.app.ui.screens.BudgetsScreen
 import com.spendza.app.ui.screens.CategoriesScreen
 import com.spendza.app.ui.screens.HomeScreen
@@ -79,13 +84,14 @@ import com.spendza.app.ui.screens.EmiScreen
 import com.spendza.app.ui.screens.SettingsScreen
 import com.spendza.app.ui.screens.SubscriptionsScreen
 import com.spendza.app.ui.screens.TransactionsScreen
+import java.time.LocalDate
 
 enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
     HOME("home", "Home", Icons.Outlined.Home),
     TRANSACTIONS("transactions", "Transactions", Icons.Outlined.ReceiptLong),
     ANALYTICS("analytics", "Analytics", Icons.Outlined.Insights),
     BUDGETS("budgets", "Budgets", Icons.Outlined.DonutLarge),
-    SETTINGS("settings", "Settings", Icons.Outlined.Settings),
+    INTELLIGENCE("intelligence", "Intelligence", Icons.Outlined.Lightbulb),
 }
 
 sealed interface SheetTarget {
@@ -98,6 +104,8 @@ private const val ROUTE_CATEGORIES = "categories"
 private const val ROUTE_RECURRING = "recurring"
 private const val ROUTE_SUBS = "subscriptions"
 private const val ROUTE_EMIS = "emis"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_ASSISTANT = "assistant"
 
 @Composable
 private fun SpendzaBottomBar(current: String?, onSelect: (AppTab) -> Unit) {
@@ -190,7 +198,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
             },
             floatingActionButton = {
                 AnimatedVisibility(
-                    isTab && current != AppTab.SETTINGS.route,
+                    isTab && current != AppTab.INTELLIGENCE.route,
                     enter = scaleIn(spring(dampingRatio = 0.6f)) + fadeIn(), exit = scaleOut(tween(150)) + fadeOut(tween(150)),
                 ) { AddFab { sheet = SheetTarget.Add(TxType.EXPENSE) } }
             },
@@ -209,6 +217,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                         onOpenTx = { sheet = SheetTarget.Detail(it) },
                         onSeeAll = { goTab(AppTab.TRANSACTIONS) },
                         onSeeAnalytics = { goTab(AppTab.ANALYTICS) },
+                        onSettings = { nav.navigate(ROUTE_SETTINGS) },
                         onAdd = { sheet = SheetTarget.Add(TxType.EXPENSE) },
                     )
                 }
@@ -227,15 +236,53 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                         onSet = { id, m -> vm.setBudget(id, m) }, onClear = { vm.clearBudget(it) },
                     )
                 }
-                composable(AppTab.SETTINGS.route) {
-                    SettingsScreen(
-                        vm, p, hasSamples = txs?.any { it.isSample } == true,
-                        onCategories = { nav.navigate(ROUTE_CATEGORIES) },
-                        onRecurring = { nav.navigate(ROUTE_RECURRING) },
+                composable(AppTab.INTELLIGENCE.route) {
+                    IntelligenceScreen(
+                        txs, cats, budgets, subs, loans, p,
+                        onWarnPct = { vm.setWarnPct(it) },
+                        onConfirm = { vm.confirmRecurring(it) },
+                        onDismiss = { vm.dismissRecurring(it) },
+                        onAssistant = { nav.navigate(ROUTE_ASSISTANT) },
                         onSubscriptions = { nav.navigate(ROUTE_SUBS) },
                         onEmis = { nav.navigate(ROUTE_EMIS) },
-                        onSetLock = onSetLock,
                     )
+                }
+                composable(
+                    ROUTE_SETTINGS,
+                    enterTransition = { slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(300)) },
+                    popExitTransition = { slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(220)) },
+                ) {
+                    Column(Modifier.navigationBarsPadding()) {
+                        BackHeader("Settings") { nav.popBackStack() }
+                        SettingsScreen(
+                            vm, p, hasSamples = txs?.any { it.isSample } == true,
+                            onCategories = { nav.navigate(ROUTE_CATEGORIES) },
+                            onRecurring = { nav.navigate(ROUTE_RECURRING) },
+                            onSubscriptions = { nav.navigate(ROUTE_SUBS) },
+                            onEmis = { nav.navigate(ROUTE_EMIS) },
+                            onSetLock = onSetLock,
+                        )
+                    }
+                }
+                composable(
+                    ROUTE_ASSISTANT,
+                    enterTransition = { slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(300)) },
+                    popExitTransition = { slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(220)) },
+                ) {
+                    val chat by vm.chat.collectAsStateWithLifecycle()
+                    val ready = txs != null && cats != null && budgets != null && subs != null && loans != null
+                    Box(Modifier.navigationBarsPadding()) {
+                        AssistantScreen(
+                            chat, ready,
+                            onAsk = { q ->
+                                val t = txs; val ct = cats; val bu = budgets; val su = subs; val lo = loans
+                                if (t != null && ct != null && bu != null && su != null && lo != null) {
+                                    vm.ask(q, AssistantContext(IntelInput(t, ct, bu, su, lo, LocalDate.now(), p.warnPct), loanPays ?: emptyList()))
+                                }
+                            },
+                            onClear = { vm.clearChat() }, onBack = { nav.popBackStack() },
+                        )
+                    }
                 }
                 composable(
                     ROUTE_CATEGORIES,

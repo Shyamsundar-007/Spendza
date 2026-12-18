@@ -187,6 +187,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ok("Loan deleted. EMIs you already recorded stay in your expenses.")
     }
 
+    // ---- intelligence ----
+    fun setWarnPct(pct: Int) { viewModelScope.launch { prefsRepo.setWarnPct(pct) } }
+
+    fun dismissRecurring(key: String) { viewModelScope.launch { prefsRepo.dismissRecurring(key) } }
+
+    /** Turns a detected repeating payment into a subscription. Past payments are never changed or re-billed. */
+    fun confirmRecurring(c: RecurringCandidate) = guarded("Could not add subscription") {
+        ob.addSubscription(
+            SubscriptionEntity(
+                name = c.label.take(60), amountMinor = c.amountMinor, freq = c.freq,
+                anchorEpochDay = c.nextExpectedEpochDay, nextDueEpochDay = c.nextExpectedEpochDay, categoryId = c.categoryId,
+            ),
+        )
+        prefsRepo.dismissRecurring(c.key)
+        ok("Added to Subscriptions. Your past payments were not changed.")
+        remind()
+    }
+
+    // ---- assistant chat (rule based, offline) ----
+    private val _chat = MutableStateFlow<List<ChatMsg>>(emptyList())
+    val chat: StateFlow<List<ChatMsg>> = _chat.asStateFlow()
+    private var chatSeq = 0L
+
+    fun ask(question: String, ctx: AssistantContext) {
+        val q = question.trim().take(300)
+        if (q.isEmpty()) return
+        viewModelScope.launch {
+            val reply = withContext(Dispatchers.Default) { runCatching { Assistant.reply(q, ctx) }.getOrNull() }
+                ?: AssistantReply("I could not work that out", listOf("Try asking in a different way, or pick one of the suggestions."))
+            _chat.update { it + ChatMsg(++chatSeq, true, q) + ChatMsg(++chatSeq, false, reply = reply) }
+        }
+    }
+
+    fun clearChat() { _chat.value = emptyList() }
+
     // ---- preferences ----
     fun setTheme(mode: ThemeMode) { viewModelScope.launch { prefsRepo.setTheme(mode) } }
     fun setAppLock(on: Boolean) { viewModelScope.launch { prefsRepo.setAppLock(on) } }

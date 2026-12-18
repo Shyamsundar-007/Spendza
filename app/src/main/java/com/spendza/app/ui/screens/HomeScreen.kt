@@ -1,5 +1,7 @@
 package com.spendza.app.ui.screens
 
+import androidx.compose.material.icons.outlined.Settings
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -161,7 +163,7 @@ private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier
 fun HomeScreen(
     txs: List<TransactionEntity>?, cats: List<CategoryEntity>?, budgets: List<BudgetEntity>?, cur: CurrencyInfo,
     month: YearMonth, onMonth: (YearMonth) -> Unit, onOpenTx: (TransactionEntity) -> Unit,
-    onSeeAll: () -> Unit, onSeeAnalytics: () -> Unit, onAdd: () -> Unit,
+    onSeeAll: () -> Unit, onSeeAnalytics: () -> Unit, onAdd: () -> Unit, onSettings: () -> Unit,
 ) {
     val c = Sp.c
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -171,8 +173,13 @@ fun HomeScreen(
                 "Spendza", style = MaterialTheme.typography.headlineSmall, color = c.ink,
                 modifier = Modifier.padding(start = 10.dp).weight(1f),
             )
-            MonthSelector(month, onMonth)
+            Icon(
+                Icons.Outlined.Settings, "Settings", tint = c.ink,
+                modifier = Modifier.size(44.dp).pressable(haptic = true, onClick = onSettings).padding(10.dp),
+            )
         }
+        Gap(10)
+        MonthSelector(month, onMonth)
         Gap(14)
 
         if (txs == null || cats == null || budgets == null) {

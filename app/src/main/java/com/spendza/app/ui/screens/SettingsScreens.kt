@@ -207,7 +207,7 @@ fun SettingsScreen(
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium, color = c.ink, modifier = Modifier.padding(top = 12.dp, bottom = 14.dp))
+        Gap(4)
 
         Column(Modifier.enter(0)) {
             Group("Appearance") {
