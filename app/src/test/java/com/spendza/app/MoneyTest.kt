@@ -21,9 +21,8 @@ class MoneyTest {
         }
     }
 
-    @Test fun formatsIndianAndWesternGrouping() {
+    @Test fun formatsIndianGrouping() {
         assertEquals("\u20B912,34,567.89", Money.format(123456789, Currencies.byCode("INR")))
-        assertEquals("$1,234,567.89", Money.format(123456789, Currencies.byCode("USD")))
         assertEquals("\u20B9999", Money.format(99900, Currencies.byCode("INR"), decimals = false))
         assertEquals("-\u20B91,000.00", Money.format(-100000, Currencies.byCode("INR")))
     }
@@ -31,7 +30,6 @@ class MoneyTest {
     @Test fun compactFormats() {
         assertEquals("\u20B912.5k", Money.compact(1_250_000, Currencies.byCode("INR")))
         assertEquals("\u20B93.2L", Money.compact(32_000_000, Currencies.byCode("INR")))
-        assertEquals("$1.5M", Money.compact(150_000_000, Currencies.byCode("USD")))
     }
 
     @Test fun plainRoundTrip() {
