@@ -8,6 +8,8 @@ class Repository(private val db: AppDatabase) {
     private val txs = db.transactionDao()
     private val buds = db.budgetDao()
     private val recs = db.recurringDao()
+    private val subDao = db.subscriptionDao()
+    private val loanDao = db.loanDao()
 
     val categories = cats.observeAll()
     val transactions = txs.observeAll()
@@ -43,6 +45,8 @@ class Repository(private val db: AppDatabase) {
         val fallback = defaults.firstOrNull { it.name == "Other" } ?: defaults.first()
         txs.reassign(id, fallback.id)
         recs.reassign(id, fallback.id)
+        subDao.reassign(id, fallback.id)
+        loanDao.reassign(id, fallback.id)
         buds.delete(id)
         cats.delete(id)
         true

@@ -5,16 +5,35 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Add a Migration here whenever [version] is bumped. Destructive migration is deliberately
- * NOT enabled so user data is never silently wiped.
+ * Version 2 adds Subscriptions and EMIs as four separate tables. Nothing existing is touched,
+ * so all version-1 user data is preserved. Destructive migration is deliberately NOT enabled.
  */
-val MIGRATIONS: Array<Migration> = arrayOf()
+val MIGRATION_1_2_SQL: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `subscriptions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `freq` TEXT NOT NULL, `anchorEpochDay` INTEGER NOT NULL, `nextDueEpochDay` INTEGER NOT NULL, `paymentMethod` TEXT NOT NULL, `categoryId` INTEGER NOT NULL, `status` TEXT NOT NULL, `reminderOn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS `subscription_payments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `subscriptionId` INTEGER NOT NULL, `dueEpochDay` INTEGER NOT NULL, `paidEpochDay` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, `transactionId` INTEGER, FOREIGN KEY(`subscriptionId`) REFERENCES `subscriptions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_subscription_payments_subscriptionId_dueEpochDay` ON `subscription_payments` (`subscriptionId`, `dueEpochDay`)",
+    "CREATE TABLE IF NOT EXISTS `loans` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `originalMinor` INTEGER NOT NULL, `outstandingMinor` INTEGER NOT NULL, `emiMinor` INTEGER NOT NULL, `freq` TEXT NOT NULL, `annualRateBps` INTEGER, `interestType` TEXT NOT NULL, `anchorEpochDay` INTEGER NOT NULL, `nextDueEpochDay` INTEGER NOT NULL, `startEpochDay` INTEGER NOT NULL, `endEpochDay` INTEGER, `tenurePeriods` INTEGER, `status` TEXT NOT NULL, `reminderOn` INTEGER NOT NULL, `categoryId` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS `loan_payments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `loanId` INTEGER NOT NULL, `dueEpochDay` INTEGER NOT NULL, `paidEpochDay` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, `principalMinor` INTEGER NOT NULL, `interestMinor` INTEGER NOT NULL, `balanceAfterMinor` INTEGER NOT NULL, `transactionId` INTEGER, FOREIGN KEY(`loanId`) REFERENCES `loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_loan_payments_loanId_dueEpochDay` ON `loan_payments` (`loanId`, `dueEpochDay`)",
+)
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_1_2_SQL.forEach { db.execSQL(it) }
+    }
+}
+
+val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
 @Database(
-    entities = [CategoryEntity::class, TransactionEntity::class, BudgetEntity::class, RecurringEntity::class],
-    version = 1,
+    entities = [
+        CategoryEntity::class, TransactionEntity::class, BudgetEntity::class, RecurringEntity::class,
+        SubscriptionEntity::class, SubscriptionPaymentEntity::class, LoanEntity::class, LoanPaymentEntity::class,
+    ],
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,6 +41,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun budgetDao(): BudgetDao
     abstract fun recurringDao(): RecurringDao
+    abstract fun subscriptionDao(): SubscriptionDao
+    abstract fun loanDao(): LoanDao
 
     companion object {
         fun build(context: Context): AppDatabase =
