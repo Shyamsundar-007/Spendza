@@ -13,6 +13,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,9 +48,18 @@ class LockTest {
             try {
                 instr.runOnMainSync { vm!!.setAppLock(true) }
                 assertTrue("FLAG_SECURE must be set while app lock is on", pollUntil(10_000) { secure() })
-                scenario.moveToState(Lifecycle.State.CREATED)
-                scenario.moveToState(Lifecycle.State.RESUMED)
-                assertTrue("lock screen must appear after the app was backgrounded", device.wait(Until.hasObject(By.text("Spendza is locked")), 20_000))
+                // Background the app the way a user does: Home button, then open it again from the launcher intent.
+                device.pressHome()
+                assertTrue("launcher must come to the front", device.wait(Until.gone(By.desc("Settings")), 10_000))
+                val launch = instr.targetContext.packageManager.getLaunchIntentForPackage(instr.targetContext.packageName)!!
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                instr.targetContext.startActivity(launch)
+                val locked = device.wait(Until.hasObject(By.text("Spendza is locked")), 20_000)
+                if (!locked) {
+                    val out = java.io.ByteArrayOutputStream()
+                    device.dumpWindowHierarchy(out)
+                    fail("lock screen did not appear after backgrounding. prefs=${vm!!.prefs.value} UI=" + out.toString().take(3000))
+                }
                 device.findObject(By.text("Unlock")).click()
                 // Nothing is enrolled, so the prompt could never succeed. The lock must switch itself off instead of trapping the data.
                 assertTrue("app lock must switch itself off when no screen lock exists", pollUntil(15_000) { vm!!.prefs.value?.appLock == false })
