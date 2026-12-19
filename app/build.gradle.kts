@@ -25,8 +25,10 @@ android {
         applicationId = "com.spendza.app"
         minSdk = 26
         targetSdk = 35
-        // CI builds get an increasing versionCode so a newer build always installs over an older one.
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        // An explicit SPENDZA_VERSION_CODE (the release workflow uses the git commit count) wins, so a newer
+        // release always installs over an older one. Other CI builds fall back to the run number.
+        versionCode = System.getenv("SPENDZA_VERSION_CODE")?.toIntOrNull()
+            ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

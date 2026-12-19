@@ -51,15 +51,26 @@ The APK is written to `app/build/outputs/apk/debug/`.
 
 ## Release signing
 
-No keystore or password is stored in this repository. The release build reads its signing settings from environment variables (`SPENDZA_KEYSTORE_FILE`, `SPENDZA_KEYSTORE_PASSWORD`, `SPENDZA_KEY_ALIAS`, `SPENDZA_KEY_PASSWORD`) or from a git-ignored `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). The release build is minified (R8) and not debuggable.
+Signed releases are built by the manual **Release** workflow, with a keystore that only you hold. No keystore or password is ever stored in this repository.
 
-To get signed releases from CI:
+**One-time setup**
 
-1. Create your own keystore: `keytool -genkeypair -v -keystore spendza-release.jks -alias spendza -keyalg RSA -keysize 4096 -validity 10000`
-2. Add these GitHub repository secrets: `SPENDZA_KEYSTORE_BASE64` (output of `base64 -w0 spendza-release.jks`), `SPENDZA_KEYSTORE_PASSWORD`, `SPENDZA_KEY_ALIAS`, `SPENDZA_KEY_PASSWORD`.
-3. Each push to `main` then also publishes a signed release named `release-build-N` with a SHA-256 checksum file. Without the secrets, CI only builds an unsigned release to prove that minification works, and publishes nothing signed.
+1. Install a JDK (17 or newer), or use the `keytool` that ships with Android Studio.
+2. Create your keystore. Answer the prompts, and when asked for the key password just press Enter so it equals the keystore password:
+   `keytool -genkeypair -v -keystore spendza-release.jks -alias spendza -keyalg RSA -keysize 4096 -validity 10000`
+3. Back up `spendza-release.jks` and its password in two separate safe places. If you lose either, you can never publish an update that installs over your existing app.
+4. Base64-encode the keystore on one line: Linux `base64 -w0 spendza-release.jks`, macOS `base64 -i spendza-release.jks | tr -d '\n'`, Windows PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes("spendza-release.jks"))`.
+5. In GitHub open Settings > Secrets and variables > Actions > New repository secret and add four secrets: `SPENDZA_KEYSTORE_BASE64` (the output of step 4), `SPENDZA_KEYSTORE_PASSWORD`, `SPENDZA_KEY_ALIAS` (`spendza`), `SPENDZA_KEY_PASSWORD` (the same as the keystore password).
 
-Keep the keystore and its passwords safe: a lost key cannot be recovered. Android will not update an app signed with a different key, so moving from the debug build to a signed release means uninstalling first. **Export a backup before you do.**
+**Publishing a release**
+
+Make sure the latest commit has a green *Emulator tests* run, then open Actions > Release > Run workflow. It checks the secrets and keystore, runs the unit tests, builds the minified release, verifies the package id, version, permissions and that the signature matches your key, and publishes `Spendza-release.apk` with a SHA-256 checksum under Releases.
+
+**Updating safely**
+
+The `versionCode` is the number of commits in the repository, so every new release is higher than the last and installs over it with your data intact, as long as it is signed with the same key. Never change the alias or create a new key. Debug builds use a different key: to move from a debug build to a signed release, export a backup, uninstall the debug app, install the release, then restore.
+
+You can also build locally with environment variables `SPENDZA_KEYSTORE_FILE`, `SPENDZA_KEYSTORE_PASSWORD`, `SPENDZA_KEY_ALIAS`, `SPENDZA_KEY_PASSWORD` (or a git-ignored `keystore.properties` with `storeFile`, `storePassword`, `keyAlias`, `keyPassword`) and `SPENDZA_VERSION_CODE`.
 
 ## Verification status
 

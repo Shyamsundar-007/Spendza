@@ -32,24 +32,10 @@ jobs:
       - name: Unit tests and debug APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug --stacktrace
 
-      - name: Release build (signed only when signing secrets are configured)
-        env:
-          KS_B64: ${{ secrets.SPENDZA_KEYSTORE_BASE64 }}
-          KS_PASS: ${{ secrets.SPENDZA_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.SPENDZA_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.SPENDZA_KEY_PASSWORD }}
+      - name: Release build (unsigned, proves that minification works)
         run: |
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export SPENDZA_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-            export SPENDZA_KEYSTORE_PASSWORD="$KS_PASS" SPENDZA_KEY_ALIAS="$KEY_ALIAS" SPENDZA_KEY_PASSWORD="$KEY_PASS"
-            echo "SIGNED=true" >> "$GITHUB_ENV"
-          else
-            echo "No signing secrets configured: building an unsigned release only to verify minification (R8)."
-            echo "SIGNED=false" >> "$GITHUB_ENV"
-          fi
+          echo "SIGNED=false" >> "$GITHUB_ENV"
           ./gradlew --no-daemon assembleRelease --stacktrace
-          rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Verify package id, version, permissions and signing
         run: |
@@ -74,6 +60,22 @@ jobs:
           fi
           if "$AAPT" dump badging "$REL" | grep -q "application-debuggable"; then echo "release build is debuggable"; exit 1; fi
           echo "release build is not debuggable"
+
+      - name: Signing pipeline self-test (throwaway key, never published)
+        run: |
+          KS="$RUNNER_TEMP/selftest.jks"
+          keytool -genkeypair -keystore "$KS" -storepass selftest-pass-1 -keypass selftest-pass-1 -alias selftest \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Spendza CI self-test"
+          export SPENDZA_KEYSTORE_FILE="$KS" SPENDZA_KEYSTORE_PASSWORD=selftest-pass-1 SPENDZA_KEY_ALIAS=selftest SPENDZA_KEY_PASSWORD=selftest-pass-1
+          export SPENDZA_VERSION_CODE=4242
+          ./gradlew --no-daemon assembleRelease --stacktrace
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          REL=app/build/outputs/apk/release/app-release.apk
+          "$APKSIGNER" verify --verbose --print-certs "$REL" | grep -E "Verified using|SHA-256"
+          "$AAPT" dump badging "$REL" | grep -q "versionCode='4242'" || { echo "SPENDZA_VERSION_CODE override was not applied"; exit 1; }
+          echo "Signing pipeline works: environment-variable keystore signed the release and the versionCode override applied."
+          rm -f "$REL" "$KS"
 
       - name: Collect APKs
         run: |
@@ -105,18 +107,3 @@ jobs:
             Debug APK built from commit ${{ github.sha }} (CI run ${{ github.run_id }}).
             This is a debuggable build signed with the standard Android debug key. Use it for testing.
             For long-term personal use, install a signed release build instead.
-
-      - name: Publish signed release
-        if: env.SIGNED == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: release-build-${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: Spendza 1.0.0 (build ${{ github.run_number }})
-          prerelease: false
-          files: |
-            dist/Spendza-release.apk
-            dist/SHA256SUMS-release.txt
-          body: |
-            Signed release APK built from commit ${{ github.sha }} (CI run ${{ github.run_id }}).
-            Minified, not debuggable. Verify the download against SHA256SUMS-release.txt.
