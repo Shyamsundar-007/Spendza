@@ -277,6 +277,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val data = restoreConfirm.value ?: return@guarded
         restoreConfirm.value = null
         repo.restore(data)
+        remind()
         ok("Backup restored")
     }
 

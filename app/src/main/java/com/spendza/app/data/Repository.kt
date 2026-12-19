@@ -103,17 +103,45 @@ class Repository(private val db: AppDatabase) {
                 .append(Money.toPlain(t.amountMinor)).append(',')
                 .append(CsvUtil.cell(t.note)).append('\n')
         }
+        val subList = subDao.getAll().sortedWith(compareBy({ it.nextDueEpochDay }, { it.id }))
+        if (subList.isNotEmpty()) {
+            sb.append("\nSubscriptions\nName,Amount,Frequency,Status,Next due,Category,Payment method\n")
+            subList.forEach { s ->
+                sb.append(CsvUtil.cell(s.name)).append(',').append(Money.toPlain(s.amountMinor)).append(',').append(s.freq.label).append(',')
+                    .append(s.status.label).append(',').append(LocalDate.ofEpochDay(s.nextDueEpochDay)).append(',')
+                    .append(CsvUtil.cell(byId[s.categoryId]?.name ?: "")).append(',').append(CsvUtil.cell(s.paymentMethod)).append('\n')
+            }
+        }
+        val loanList = loanDao.getAll().sortedWith(compareBy({ it.nextDueEpochDay }, { it.id }))
+        if (loanList.isNotEmpty()) {
+            sb.append("\nLoans and EMIs\nName,Outstanding,Original,EMI,Frequency,Annual rate %,Interest type,Status,Next due,Category\n")
+            loanList.forEach { l ->
+                sb.append(CsvUtil.cell(l.name)).append(',').append(Money.toPlain(l.outstandingMinor)).append(',')
+                    .append(Money.toPlain(l.originalMinor)).append(',').append(Money.toPlain(l.emiMinor)).append(',').append(l.freq.label).append(',')
+                    .append(l.annualPct?.toString() ?: "").append(',').append(l.interestType.label).append(',').append(l.status.label).append(',')
+                    .append(LocalDate.ofEpochDay(l.nextDueEpochDay)).append(',').append(CsvUtil.cell(byId[l.categoryId]?.name ?: "")).append('\n')
+            }
+        }
         return sb.toString()
     }
 
-    suspend fun backupJson(): String = BackupCodec.encode(
-        BackupData(cats.getAll(), txs.getAll(), buds.getAll(), recs.getAll()),
-    )
+    suspend fun backupJson(): String = db.withTransaction {
+        BackupCodec.encode(
+            BackupData(
+                cats.getAll(), txs.getAll(), buds.getAll(), recs.getAll(),
+                subDao.getAll(), subDao.getAllPayments(), loanDao.getAll(), loanDao.getAllPayments(),
+            ),
+        )
+    }
 
     suspend fun restore(data: BackupData) = db.withTransaction {
-        txs.deleteAll(); recs.deleteAll(); buds.deleteAll(); cats.deleteAll()
+        txs.deleteAll(); recs.deleteAll(); buds.deleteAll(); subDao.deleteAll(); loanDao.deleteAll(); cats.deleteAll()
         cats.insertAll(data.categories)
         recs.insertAll(data.recurring)
+        subDao.insertAll(data.subscriptions)
+        subDao.insertPayments(data.subscriptionPayments)
+        loanDao.insertAll(data.loans)
+        loanDao.insertPayments(data.loanPayments)
         txs.insertAll(data.transactions)
         buds.insertAll(data.budgets)
     }

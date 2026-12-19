@@ -14,13 +14,17 @@ data class BackupData(
     val transactions: List<TransactionEntity>,
     val budgets: List<BudgetEntity>,
     val recurring: List<RecurringEntity>,
+    val subscriptions: List<SubscriptionEntity> = emptyList(),
+    val subscriptionPayments: List<SubscriptionPaymentEntity> = emptyList(),
+    val loans: List<LoanEntity> = emptyList(),
+    val loanPayments: List<LoanPaymentEntity> = emptyList(),
 )
 
 object BackupCodec {
     fun encode(data: BackupData): String {
         val o = JSONObject()
         o.put("app", "Spendza")
-        o.put("version", 1)
+        o.put("version", 2)
         o.put("exportedAt", System.currentTimeMillis())
         o.put("categories", JSONArray().also { a ->
             data.categories.forEach {
@@ -47,6 +51,38 @@ object BackupCodec {
                     .put("active", it.active))
             }
         })
+        o.put("subscriptions", JSONArray().also { a ->
+            data.subscriptions.forEach {
+                a.put(JSONObject().put("id", it.id).put("name", it.name).put("amount", it.amountMinor).put("freq", it.freq.name)
+                    .put("anchor", it.anchorEpochDay).put("next", it.nextDueEpochDay).put("method", it.paymentMethod)
+                    .put("categoryId", it.categoryId).put("status", it.status.name).put("reminder", it.reminderOn)
+                    .put("createdAt", it.createdAt))
+            }
+        })
+        o.put("subscriptionPayments", JSONArray().also { a ->
+            data.subscriptionPayments.forEach {
+                a.put(JSONObject().put("id", it.id).put("subscriptionId", it.subscriptionId).put("due", it.dueEpochDay)
+                    .put("paid", it.paidEpochDay).put("amount", it.amountMinor).put("transactionId", it.transactionId ?: JSONObject.NULL))
+            }
+        })
+        o.put("loans", JSONArray().also { a ->
+            data.loans.forEach {
+                a.put(JSONObject().put("id", it.id).put("name", it.name).put("original", it.originalMinor)
+                    .put("outstanding", it.outstandingMinor).put("emi", it.emiMinor).put("freq", it.freq.name)
+                    .put("rateBps", it.annualRateBps ?: JSONObject.NULL).put("interestType", it.interestType.name)
+                    .put("anchor", it.anchorEpochDay).put("next", it.nextDueEpochDay).put("start", it.startEpochDay)
+                    .put("end", it.endEpochDay ?: JSONObject.NULL).put("tenure", it.tenurePeriods ?: JSONObject.NULL)
+                    .put("status", it.status.name).put("reminder", it.reminderOn).put("categoryId", it.categoryId)
+                    .put("createdAt", it.createdAt))
+            }
+        })
+        o.put("loanPayments", JSONArray().also { a ->
+            data.loanPayments.forEach {
+                a.put(JSONObject().put("id", it.id).put("loanId", it.loanId).put("due", it.dueEpochDay).put("paid", it.paidEpochDay)
+                    .put("amount", it.amountMinor).put("principal", it.principalMinor).put("interest", it.interestMinor)
+                    .put("balance", it.balanceAfterMinor).put("transactionId", it.transactionId ?: JSONObject.NULL))
+            }
+        })
         return o.toString()
     }
 
@@ -55,7 +91,7 @@ object BackupCodec {
         try {
             val o = JSONObject(json)
             require(o.optString("app") == "Spendza") { "This is not a Spendza backup" }
-            require(o.optInt("version", 0) == 1) { "Unsupported backup version" }
+            require(o.optInt("version", 0) in 1..2) { "Unsupported backup version" }
 
             fun <T> JSONArray.mapObjs(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
 
@@ -102,7 +138,68 @@ object BackupCodec {
                     active = it.optBoolean("active", true),
                 )
             }
-            return BackupData(cats, txs, buds, recs)
+            fun JSONObject.list(name: String): JSONArray = optJSONArray(name) ?: JSONArray()
+            fun JSONObject.longOrNull(k: String): Long? = if (isNull(k)) null else getLong(k)
+
+            val subs = o.list("subscriptions").mapObjs {
+                val amount = it.getLong("amount")
+                require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid subscription amount" }
+                val cid = it.getLong("categoryId")
+                require(cid in ids) { "Backup references a missing category" }
+                SubscriptionEntity(
+                    id = it.getLong("id"), name = it.getString("name"), amountMinor = amount,
+                    freq = BillFreq.valueOf(it.getString("freq")), anchorEpochDay = it.getLong("anchor"),
+                    nextDueEpochDay = it.getLong("next"), paymentMethod = it.optString("method", ""), categoryId = cid,
+                    status = SubStatus.valueOf(it.getString("status")), reminderOn = it.optBoolean("reminder", true),
+                    createdAt = it.optLong("createdAt"),
+                )
+            }
+            val subIds = subs.map { it.id }.toSet()
+            require(subIds.size == subs.size) { "Backup has duplicate subscriptions" }
+            val subPays = o.list("subscriptionPayments").mapObjs {
+                val amount = it.getLong("amount")
+                require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid subscription payment" }
+                val sid = it.getLong("subscriptionId")
+                require(sid in subIds) { "Backup has a payment for a missing subscription" }
+                SubscriptionPaymentEntity(
+                    id = it.getLong("id"), subscriptionId = sid, dueEpochDay = it.getLong("due"),
+                    paidEpochDay = it.getLong("paid"), amountMinor = amount, transactionId = it.longOrNull("transactionId"),
+                )
+            }
+            require(subPays.map { it.subscriptionId to it.dueEpochDay }.toSet().size == subPays.size) { "Backup has duplicate subscription payments" }
+
+            val loans = o.list("loans").mapObjs {
+                val emi = it.getLong("emi")
+                val original = it.getLong("original")
+                val outstanding = it.getLong("outstanding")
+                require(emi in 1..Money.MAX_MINOR && original in 1..Money.MAX_MINOR && outstanding in 0..Money.MAX_MINOR) { "Backup contains an invalid loan amount" }
+                val cid = it.getLong("categoryId")
+                require(cid in ids) { "Backup references a missing category" }
+                LoanEntity(
+                    id = it.getLong("id"), name = it.getString("name"), originalMinor = original, outstandingMinor = outstanding,
+                    emiMinor = emi, freq = BillFreq.valueOf(it.getString("freq")),
+                    annualRateBps = if (it.isNull("rateBps")) null else it.getInt("rateBps"),
+                    interestType = InterestType.valueOf(it.getString("interestType")),
+                    anchorEpochDay = it.getLong("anchor"), nextDueEpochDay = it.getLong("next"), startEpochDay = it.getLong("start"),
+                    endEpochDay = it.longOrNull("end"), tenurePeriods = if (it.isNull("tenure")) null else it.getInt("tenure"),
+                    status = LoanStatus.valueOf(it.getString("status")), reminderOn = it.optBoolean("reminder", true),
+                    categoryId = cid, createdAt = it.optLong("createdAt"),
+                )
+            }
+            val loanIds = loans.map { it.id }.toSet()
+            require(loanIds.size == loans.size) { "Backup has duplicate loans" }
+            val loanPays = o.list("loanPayments").mapObjs {
+                val lid = it.getLong("loanId")
+                require(lid in loanIds) { "Backup has a payment for a missing loan" }
+                require(it.getLong("amount") in 1..Money.MAX_MINOR) { "Backup contains an invalid loan payment" }
+                LoanPaymentEntity(
+                    id = it.getLong("id"), loanId = lid, dueEpochDay = it.getLong("due"), paidEpochDay = it.getLong("paid"),
+                    amountMinor = it.getLong("amount"), principalMinor = it.getLong("principal"), interestMinor = it.getLong("interest"),
+                    balanceAfterMinor = it.getLong("balance"), transactionId = it.longOrNull("transactionId"),
+                )
+            }
+            require(loanPays.map { it.loanId to it.dueEpochDay }.toSet().size == loanPays.size) { "Backup has duplicate loan payments" }
+            return BackupData(cats, txs, buds, recs, subs, subPays, loans, loanPays)
         } catch (e: IllegalArgumentException) {
             throw e
         } catch (e: Exception) {
