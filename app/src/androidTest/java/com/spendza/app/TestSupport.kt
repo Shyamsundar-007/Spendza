@@ -1,7 +1,6 @@
 package com.spendza.app
 
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.hasText as matcherHasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
