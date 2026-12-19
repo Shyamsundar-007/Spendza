@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Emulator checks run by CI (.github/workflows/emulator.yml). Every stage runs; the exit code is non-zero if any failed.
+set -u
+APP=com.spendza.app
+RUNNER="$APP.test/androidx.test.runner.AndroidJUnitRunner"
+DEBUG_APK=app/build/outputs/apk/debug/app-debug.apk
+TEST_APK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+REL_APK=app/build/outputs/apk/release/app-release.apk
+FAILED=0
+mkdir -p emulator-logs
+
+fail() { echo "::error::FAIL: $1"; FAILED=1; }
+pass() { echo "PASS: $1"; }
+
+echo "Android SDK $(adb shell getprop ro.build.version.sdk | tr -d '\r'), $(adb shell getprop ro.product.model | tr -d '\r'), ABI $(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+adb logcat -c
+
+if adb install -r -t "$DEBUG_APK" && adb install -r -t "$TEST_APK"; then pass "debug APK and test APK install"; else fail "APK install"; exit 1; fi
+
+run_instrument() {
+  local cls="$1" label="$2" out
+  echo "::group::$label"
+  out=$(adb shell am instrument -w -e class "$cls" "$RUNNER" 2>&1 | tr -d '\r')
+  echo "$out"
+  echo "::endgroup::"
+  if echo "$out" | grep -q "^OK ("; then pass "$label"; else fail "$label"; fi
+}
+
+alarm_registered() { adb shell dumpsys alarm | tr -d '\r' | grep -Eq "Alarm\{[^}]*$APP"; }
+check_alarm() {
+  if alarm_registered; then pass "$1"; else
+    fail "$1"; echo "--- dumpsys alarm lines mentioning the app ---"; adb shell dumpsys alarm | grep -n "$APP" | head -30
+  fi
+}
+
+run_instrument com.spendza.app.PermissionPromptTest "System notification permission dialog (fresh install)"
+run_instrument com.spendza.app.EmulatorTest "UI flows, form validation, notifications, backup/restore/CSV, app lock"
+check_alarm "daily reminder alarm is registered"
+
+adb shell am force-stop "$APP"
+run_instrument com.spendza.app.PersistenceTest "Data and settings persist after process restart"
+check_alarm "reminder alarm registered after relaunch"
+
+echo "::group::Reboot"
+adb reboot
+adb wait-for-device
+for i in $(seq 1 100); do
+  [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+  sleep 3
+done
+sleep 40
+echo "::endgroup::"
+check_alarm "reminder alarm re-registered by BootReceiver after reboot (app not opened)"
+
+echo "::group::Minified release build smoke test"
+if adb install -r "$REL_APK"; then
+  adb shell monkey -p "$APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  sleep 15
+  if [ -n "$(adb shell pidof "$APP" | tr -d '\r')" ]; then pass "release build is running"; else fail "release build is not running"; fi
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  if adb shell cat /sdcard/ui.xml | grep -q 'content-desc="Settings"'; then pass "release build shows Home with persisted data"; else fail "release build did not reach Home"; fi
+  if adb shell dumpsys package "$APP" | grep -q "DEBUGGABLE"; then fail "release build is flagged DEBUGGABLE"; else pass "release build is not debuggable"; fi
+else
+  fail "release APK install"
+fi
+echo "::endgroup::"
+
+adb logcat -d > emulator-logs/logcat.txt
+if grep -A6 "FATAL EXCEPTION" emulator-logs/logcat.txt | grep -q "$APP"; then
+  fail "app crash found in logcat"; grep -B2 -A14 "FATAL EXCEPTION" emulator-logs/logcat.txt | head -80
+else
+  pass "no app crash in logcat"
+fi
+exit $FAILED
