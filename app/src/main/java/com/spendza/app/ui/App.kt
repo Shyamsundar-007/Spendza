@@ -237,6 +237,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                     BudgetsScreen(
                         txs, cats, budgets, cur, month, { vm.month.value = it },
                         onSet = { id, m -> vm.setBudget(id, m) }, onClear = { vm.clearBudget(it) },
+                        warnPct = p.warnPct,
                     )
                 }
                 composable(AppTab.INTELLIGENCE.route) {

@@ -69,7 +69,7 @@ private fun status(spent: Long, limit: Long, cur: CurrencyInfo): String =
 @Composable
 fun BudgetsScreen(
     txs: List<TransactionEntity>?, cats: List<CategoryEntity>?, budgets: List<BudgetEntity>?, cur: CurrencyInfo,
-    month: YearMonth, onMonth: (YearMonth) -> Unit, onSet: (Long, Long) -> Unit, onClear: (Long) -> Unit,
+    month: YearMonth, onMonth: (YearMonth) -> Unit, onSet: (Long, Long) -> Unit, onClear: (Long) -> Unit, warnPct: Int = 80,
 ) {
     val c = Sp.c
     var target by remember { mutableStateOf<Pair<Long, String>?>(null) }
@@ -100,12 +100,12 @@ fun BudgetsScreen(
         val warnings = buildList {
             if (overall != null) {
                 val f = monthExpense.toFloat() / overall.amountMinor
-                if (f >= 1f) add("Your monthly budget is exceeded") else if (f >= 0.8f) add("You've used ${(f * 100).roundToInt()}% of your monthly budget")
+                if (f >= 1f) add("Your monthly budget is exceeded") else if (f >= warnPct / 100f) add("You've used ${(f * 100).roundToInt()}% of your monthly budget")
             }
             catBudgets.forEach { b ->
                 val f = (spentBy[b.categoryId] ?: 0L).toFloat() / b.amountMinor
                 val name = catMap[b.categoryId]?.name ?: "Category"
-                if (f >= 1f) add("$name is over budget") else if (f >= 0.8f) add("$name is at ${(f * 100).roundToInt()}% of its limit")
+                if (f >= 1f) add("$name is over budget") else if (f >= warnPct / 100f) add("$name is at ${(f * 100).roundToInt()}% of its limit")
             }
         }
         AnimatedVisibility(warnings.isNotEmpty()) {
