@@ -7,10 +7,15 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Release signing secrets come from environment variables (CI) or a git-ignored keystore.properties (local).
+// Nothing secret is ever stored in the repository.
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+
+fun signingValue(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(propName)
 
 android {
     namespace = "com.spendza.app"
@@ -20,19 +25,19 @@ android {
         applicationId = "com.spendza.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        // CI builds get an increasing versionCode so a newer build always installs over an older one.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "1.0.0"
     }
 
     signingConfigs {
-        // Release signing is only configured when a local keystore.properties exists.
-        // No credentials are ever stored in the repository.
-        if (keystoreProps.containsKey("storeFile")) {
+        val storePath = signingValue("SPENDZA_KEYSTORE_FILE", "storeFile")
+        if (storePath != null) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                storeFile = rootProject.file(storePath)
+                storePassword = signingValue("SPENDZA_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("SPENDZA_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("SPENDZA_KEY_PASSWORD", "keyPassword")
             }
         }
     }
@@ -42,7 +47,13 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfigs.findByName("release")?.let { signingConfig = it }
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning != null) {
+                signingConfig = releaseSigning
+            } else if (System.getenv("SPENDZA_SIGN_RELEASE_WITH_DEBUG") == "true") {
+                // CI-only: lets the minified release build be installed on an emulator for smoke testing.
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 

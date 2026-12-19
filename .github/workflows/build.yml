@@ -19,37 +19,104 @@ jobs:
           echo "160371970ddb0c8c6c46b7e519f793f15a205316639b93f97d73c802a62a15b7  app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp" | sha256sum -c -
           echo "43dad35c664386484285b4b927e645d80b82c3a2ada7ff58b103b26300619907  app/src/main/res/drawable-nodpi/spendza_logo.webp" | sha256sum -c -
 
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.9
 
       - name: Unit tests and debug APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug --stacktrace
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug --stacktrace
 
-      - name: Collect APK
+      - name: Release build (signed only when signing secrets are configured)
+        env:
+          KS_B64: ${{ secrets.SPENDZA_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.SPENDZA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SPENDZA_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SPENDZA_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export SPENDZA_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            export SPENDZA_KEYSTORE_PASSWORD="$KS_PASS" SPENDZA_KEY_ALIAS="$KEY_ALIAS" SPENDZA_KEY_PASSWORD="$KEY_PASS"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "No signing secrets configured: building an unsigned release only to verify minification (R8)."
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+          fi
+          ./gradlew --no-daemon assembleRelease --stacktrace
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Verify package id, version, permissions and signing
+        run: |
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          check() {
+            f="$1"; echo "== $f"
+            "$AAPT" dump badging "$f" | grep -E "^package:|^sdkVersion|^targetSdkVersion"
+            "$AAPT" dump badging "$f" | grep -q "name='com.spendza.app'" || { echo "wrong package id"; exit 1; }
+            if "$AAPT" dump permissions "$f" | grep -qi "INTERNET"; then echo "INTERNET permission present"; exit 1; fi
+            "$AAPT" dump permissions "$f" | grep "uses-permission" || true
+          }
+          check app/build/outputs/apk/debug/app-debug.apk
+          if [ "$SIGNED" = "true" ]; then
+            REL=app/build/outputs/apk/release/app-release.apk
+            check "$REL"
+            "$APKSIGNER" verify --print-certs "$REL"
+          else
+            REL=app/build/outputs/apk/release/app-release-unsigned.apk
+            ls -l "$REL"
+            check "$REL"
+          fi
+          if "$AAPT" dump badging "$REL" | grep -q "application-debuggable"; then echo "release build is debuggable"; exit 1; fi
+          echo "release build is not debuggable"
+
+      - name: Collect APKs
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/Spendza-debug.apk
+          (cd dist && sha256sum Spendza-debug.apk > SHA256SUMS-debug.txt)
+          if [ "$SIGNED" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/Spendza-release.apk
+            (cd dist && sha256sum Spendza-release.apk > SHA256SUMS-release.txt)
+          fi
           ls -l dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Spendza-debug-apk
-          path: dist/Spendza-debug.apk
+          name: Spendza-apks
+          path: dist/*
 
-      - name: Publish release with APK
+      - name: Publish debug pre-release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: debug-build-${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           name: Spendza debug build #${{ github.run_number }}
           prerelease: true
-          files: dist/Spendza-debug.apk
+          files: |
+            dist/Spendza-debug.apk
+            dist/SHA256SUMS-debug.txt
           body: |
-            Debug APK built from commit ${{ github.sha }}.
-            Signed with the standard Android debug key (no release keystore is used).
+            Debug APK built from commit ${{ github.sha }} (CI run ${{ github.run_id }}).
+            This is a debuggable build signed with the standard Android debug key. Use it for testing.
+            For long-term personal use, install a signed release build instead.
+
+      - name: Publish signed release
+        if: env.SIGNED == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: release-build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Spendza 1.0.0 (build ${{ github.run_number }})
+          prerelease: false
+          files: |
+            dist/Spendza-release.apk
+            dist/SHA256SUMS-release.txt
+          body: |
+            Signed release APK built from commit ${{ github.sha }} (CI run ${{ github.run_id }}).
+            Minified, not debuggable. Verify the download against SHA256SUMS-release.txt.

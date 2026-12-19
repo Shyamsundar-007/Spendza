@@ -234,6 +234,7 @@ object BackupCrypto {
 
     /** Throws GeneralSecurityException when the password is wrong or the data was altered. */
     fun decrypt(data: ByteArray, pw: CharArray): ByteArray {
+        if (data.size < MAGIC.size + SALT + IV + 16) throw java.security.GeneralSecurityException("Backup file is too short or damaged")
         var p = MAGIC.size
         val salt = data.copyOfRange(p, p + SALT); p += SALT
         val iv = data.copyOfRange(p, p + IV); p += IV

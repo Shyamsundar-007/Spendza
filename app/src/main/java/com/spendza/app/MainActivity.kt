@@ -57,7 +57,7 @@ class MainActivity : FragmentActivity() {
                         }
                         SpendzaApp(vm, onSetLock = ::setLock)
                         AnimatedVisibility(p.appLock && !unlocked, enter = fadeIn(tween(120)), exit = fadeOut(tween(260))) {
-                            LockScreen(onUnlock = { authenticate("Unlock Spendza") { unlocked = true } })
+                            LockScreen(onUnlock = ::tryUnlock)
                         }
                     }
                 }
@@ -68,6 +68,23 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (vm.prefs.value?.appLock == true) unlocked = false
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.onForeground()
+    }
+
+    private fun tryUnlock() {
+        val status = BiometricManager.from(this).canAuthenticate(authenticators())
+        if (LockPolicy.lockIsUnrecoverable(status)) {
+            // No screen lock or biometrics exist any more, so the prompt could never succeed and the data would be unreachable.
+            vm.setAppLock(false)
+            unlocked = true
+            Toast.makeText(this, "App lock was turned off because this phone no longer has a screen lock or biometrics set up.", Toast.LENGTH_LONG).show()
+            return
+        }
+        authenticate("Unlock Spendza") { unlocked = true }
     }
 
     /** Hides app content from the recents screen and screenshots while the lock is enabled. */

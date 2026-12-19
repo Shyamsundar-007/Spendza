@@ -24,9 +24,10 @@ object Money {
     /** Parses user input such as "1,234.5" into minor units. Returns null when invalid. */
     fun parse(input: String): Long? {
         val s = input.trim().replace(",", "").removeSuffix(".")
-        if (s.isEmpty() || !AMOUNT.matches(s)) return null
-        val minor = BigDecimal(s).movePointRight(2).toLong()
-        return if (minor in 1..MAX_MINOR) minor else null
+        if (s.isEmpty() || s.length > 20 || !AMOUNT.matches(s)) return null
+        // Compare as BigDecimal first: BigDecimal.toLong() silently wraps around on overflow.
+        val minor = BigDecimal(s).movePointRight(2)
+        return if (minor.signum() > 0 && minor <= BigDecimal(MAX_MINOR)) minor.toLong() else null
     }
 
     /** Plain machine-friendly decimal, e.g. 123456 -> "1234.56". */

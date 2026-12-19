@@ -12,6 +12,8 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
+private const val MAX_BACKUP_BYTES = 100L * 1024 * 1024
+
 data class UiEvent(
     val message: String,
     val isError: Boolean = false,
@@ -62,12 +64,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try { block() } catch (e: Exception) { fail(e.message?.takeIf { it.isNotBlank() } ?: fallback) }
     }
 
+    private var knownMonth = YearMonth.now()
+
+    /** Called whenever the app returns to the foreground: a long-lived process must still notice a new day or month. */
+    fun onForeground() {
+        viewModelScope.launch {
+            val now = YearMonth.now()
+            month.value = MonthRoll.next(month.value, knownMonth, now)
+            knownMonth = now
+            runCatching { repo.processRecurring(LocalDate.now()) }
+            runCatching { ReminderEngine.refresh(getApplication(), db) }
+        }
+    }
+
     // ---- transactions ----
     private val dupGuard = DuplicateGuard()
 
     fun saveTransaction(t: TransactionEntity, recurrence: Freq?) = guarded("Could not save") {
         val isNew = t.id == 0L
-        if (isNew && dupGuard.isDuplicate("${t.type}|${t.amountMinor}|${t.categoryId}|${t.epochDay}|${t.note}|$recurrence")) return@guarded
+        val sig = "${t.type}|${t.amountMinor}|${t.categoryId}|${t.epochDay}|${t.note}|$recurrence"
+        if (isNew && dupGuard.isDuplicate(sig)) return@guarded
+        try {
+            saveTransactionNow(t, recurrence, isNew)
+        } catch (e: Exception) {
+            // A failed save must not block the user's retry.
+            if (isNew) dupGuard.forget(sig)
+            throw e
+        }
+    }
+
+    private suspend fun saveTransactionNow(t: TransactionEntity, recurrence: Freq?, isNew: Boolean) {
         if (isNew && recurrence != null) {
             repo.addRecurring(
                 RecurringEntity(
@@ -248,7 +274,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun read(uri: Uri): ByteArray = withContext(Dispatchers.IO) {
         val input = getApplication<Application>().contentResolver.openInputStream(uri)
             ?: error("Could not open the file")
-        input.use { it.readBytes() }
+        input.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_BACKUP_BYTES) error("That file is too large to be a Spendza backup")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
     }
 
     fun exportCsv(uri: Uri) = guarded("Export failed") {
@@ -270,7 +308,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try { BackupCrypto.decrypt(bytes, password.toCharArray()) }
             catch (e: java.security.GeneralSecurityException) { fail("Wrong password or damaged file"); return@guarded }
         } else bytes
-        restoreConfirm.value = BackupCodec.decode(String(plain, Charsets.UTF_8))
+        restoreConfirm.value = try {
+            BackupCodec.decode(String(plain, Charsets.UTF_8))
+        } catch (e: IllegalArgumentException) {
+            fail(e.message?.takeIf { it.isNotBlank() } ?: "That is not a valid Spendza backup"); return@guarded
+        } catch (e: org.json.JSONException) {
+            fail("That file is not a valid Spendza backup"); return@guarded
+        }
     }
 
     fun confirmRestore() = guarded("Restore failed") {

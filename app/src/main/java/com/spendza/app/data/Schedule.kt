@@ -107,6 +107,16 @@ data class Reminder(
 object Reminders {
     fun amountText(minor: Long): String = Money.format(minor, Currencies.INR, decimals = minor % 100L != 0L)
 
+    /**
+     * Keeps only sent-reminder keys that can still matter (dated within the last 90 days). An overdue key is
+     * dated by the day it was sent, so a long-overdue item is still not notified twice on the same day.
+     */
+    fun pruneSent(sent: Set<String>, today: Long): Set<String> = sent.filter { key ->
+        val p = key.split(':')
+        val day = (if (p.getOrNull(3) == "late") p.getOrNull(4) else p.getOrNull(2))?.toLongOrNull() ?: today
+        day >= today - 90
+    }.toSet()
+
     /** Reminders to show today. [alreadySent] holds keys of reminders delivered earlier. */
     fun build(subs: List<SubscriptionEntity>, loans: List<LoanEntity>, today: Long, alreadySent: Set<String>): List<Reminder> {
         val out = ArrayList<Reminder>()

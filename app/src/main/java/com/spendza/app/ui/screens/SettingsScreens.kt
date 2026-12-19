@@ -244,7 +244,7 @@ fun SettingsScreen(
 
         Column(Modifier.enter(2)) {
             Group("Your data") {
-                SettingRow(Icons.Outlined.Download, "Export to CSV", "All transactions, opens in any spreadsheet", { csvLauncher.launch("spendza-export-${LocalDate.now()}.csv") })
+                SettingRow(Icons.Outlined.Download, "Export to CSV", "Transactions, subscriptions and EMIs, opens in any spreadsheet", { csvLauncher.launch("spendza-export-${LocalDate.now()}.csv") })
                 HorizontalDivider(color = c.border)
                 SettingRow(Icons.Outlined.Backup, "Back up", "Save everything to a file, optionally password protected", { backupDialog = true })
                 HorizontalDivider(color = c.border)
@@ -289,7 +289,7 @@ fun SettingsScreen(
             title = { Text("Replace current data?", style = MaterialTheme.typography.headlineSmall, color = c.ink) },
             text = {
                 Text(
-                    "This backup has ${data.transactions.size} transactions, ${data.categories.size} categories and ${data.budgets.size} budgets. Everything currently in Spendza will be replaced.",
+                    "This backup has ${data.transactions.size} transactions, ${data.categories.size} categories, ${data.budgets.size} budgets, ${data.subscriptions.size} subscriptions and ${data.loans.size} EMIs. Everything currently in Spendza will be replaced.",
                     style = MaterialTheme.typography.bodyMedium, color = c.inkMuted,
                 )
             },

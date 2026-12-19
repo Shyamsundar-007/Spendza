@@ -98,7 +98,7 @@ object ReminderEngine {
             sent.add(r.key)
         }
         // Keep the sent list small: forget reminders for dates more than 90 days old.
-        val keep = sent.filter { (it.split(':').getOrNull(2)?.toLongOrNull() ?: today) >= today - 90 }.toSet()
+        val keep = Reminders.pruneSent(sent, today)
         prefs.edit().putStringSet(SENT, keep).apply()
         due.size
     }

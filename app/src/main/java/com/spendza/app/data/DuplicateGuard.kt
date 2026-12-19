@@ -11,6 +11,11 @@ class DuplicateGuard(
     private var lastSig: String? = null
     private var lastAt = 0L
 
+    /** Releases [sig] after a failed save so the user's retry is not mistaken for a double tap. */
+    fun forget(sig: String) {
+        if (sig == lastSig) lastSig = null
+    }
+
     fun isDuplicate(sig: String): Boolean {
         val now = clock()
         if (sig == lastSig && now - lastAt in 0 until windowMs) return true
