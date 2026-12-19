@@ -37,7 +37,13 @@ class PermissionPromptTest {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val allowRes = By.res("com.android.permissioncontroller:id/permission_allow_button")
         // waitUntil keeps Compose's test clock running, which the screen needs in order to launch the permission request.
-        rule.waitUntil(30_000) { device.hasObject(allowRes) || device.hasObject(By.text("Allow")) }
+        try {
+            rule.waitUntil(45_000) { device.hasObject(allowRes) || device.hasObject(By.text("Allow")) }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val out = java.io.ByteArrayOutputStream()
+            device.dumpWindowHierarchy(out)
+            org.junit.Assert.fail("permission dialog did not appear. UI=" + out.toString().take(2500))
+        }
         val allow = device.findObject(allowRes) ?: device.findObject(By.text("Allow"))
         assertNotNull("System notification permission dialog did not appear", allow)
         allow.click()

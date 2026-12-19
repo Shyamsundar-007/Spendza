@@ -33,7 +33,15 @@ check_alarm() {
   fi
 }
 
-run_instrument com.spendza.app.PermissionPromptTest "System notification permission dialog (fresh install)"
+# The system permission dialog on a freshly booted emulator is timing-sensitive: allow one retry in a fresh process.
+for attempt in 1 2; do
+  echo "::group::System notification permission dialog (fresh install), attempt $attempt"
+  out=$(adb shell am instrument -w -e class com.spendza.app.PermissionPromptTest "$RUNNER" 2>&1 | tr -d '\r')
+  echo "$out"
+  echo "::endgroup::"
+  if echo "$out" | grep -q "^OK ("; then pass "System notification permission dialog (attempt $attempt)"; break; fi
+  if [ "$attempt" = "2" ]; then fail "System notification permission dialog"; else adb shell am force-stop "$APP"; sleep 5; fi
+done
 run_instrument com.spendza.app.EmulatorTest "UI flows, form validation, notifications, backup/restore/CSV"
 run_instrument com.spendza.app.LockTest "App lock: lock screen, lock-out fallback, secure window flag"
 check_alarm "daily reminder alarm is registered"

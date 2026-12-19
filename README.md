@@ -53,6 +53,8 @@ The APK is written to `app/build/outputs/apk/debug/`.
 
 Signed releases are built by the manual **Release** workflow, with a keystore that only you hold. No keystore or password is ever stored in this repository.
 
+On Windows, `scripts/setup-release.ps1` automates all of this (keystore, backup, secrets, release and verification) and prompts only for passwords and the GitHub login. The manual steps are:
+
 **One-time setup**
 
 1. Install a JDK (17 or newer), or use the `keytool` that ships with Android Studio.
