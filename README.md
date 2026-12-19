@@ -41,21 +41,31 @@ Stack: AGP 8.6.1 · Kotlin 2.0.20 · KSP · Compose BOM 2024.09.03 · Room 2.6.1
 
 ## Build
 
-`gradlew` and the wrapper jar are not committed. Either:
+The Gradle wrapper is committed (Gradle 8.9, distribution checksum pinned, validated in CI). With JDK 17:
 
-1. Open the project in Android Studio (JDK 17), which syncs and builds it, or
-2. With Gradle 8.9+ and JDK 17 installed, run `gradle wrapper` once and then `./gradlew testDebugUnitTest assembleDebug`.
+```
+./gradlew testDebugUnitTest assembleDebug
+```
 
 The APK is written to `app/build/outputs/apk/debug/`.
 
 ## Release signing
 
-No release keystore exists in this repo and none is generated. The release build type signs only if a local `keystore.properties` file is present (it is git-ignored). To make a signed release, create your own keystore and add `keystore.properties` at the project root with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, then run `./gradlew assembleRelease`. Keep the keystore and its passwords safe, because a lost key cannot be recovered.
+No keystore or password is stored in this repository. The release build reads its signing settings from environment variables (`SPENDZA_KEYSTORE_FILE`, `SPENDZA_KEYSTORE_PASSWORD`, `SPENDZA_KEY_ALIAS`, `SPENDZA_KEY_PASSWORD`) or from a git-ignored `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). The release build is minified (R8) and not debuggable.
+
+To get signed releases from CI:
+
+1. Create your own keystore: `keytool -genkeypair -v -keystore spendza-release.jks -alias spendza -keyalg RSA -keysize 4096 -validity 10000`
+2. Add these GitHub repository secrets: `SPENDZA_KEYSTORE_BASE64` (output of `base64 -w0 spendza-release.jks`), `SPENDZA_KEYSTORE_PASSWORD`, `SPENDZA_KEY_ALIAS`, `SPENDZA_KEY_PASSWORD`.
+3. Each push to `main` then also publishes a signed release named `release-build-N` with a SHA-256 checksum file. Without the secrets, CI only builds an unsigned release to prove that minification works, and publishes nothing signed.
+
+Keep the keystore and its passwords safe: a lost key cannot be recovered. Android will not update an app signed with a different key, so moving from the debug build to a signed release means uninstalling first. **Export a backup before you do.**
 
 ## Verification status
 
-- **CI-tested:** `.github/workflows/build.yml` verifies the logo checksums, then runs `testDebugUnitTest` and `assembleDebug` on every push. That covers compilation, unit and Robolectric tests (money, stats, schedule and loan math, debt planner, repository, subscription and EMI payments, the v1 to v2 migration, reminder engine logic, Intelligence, Assistant, backup round trip) and the APK build.
-- **Device-tested: nothing.** The UI, animations, haptics, notification delivery, reboot rescheduling, notification permission prompt, biometric prompt, swipe gestures, keyboard handling in the Assistant and the file pickers for backup, restore and export have never been run on a device or emulator.
+- **CI unit and Robolectric tests** (every push): money, schedule and date boundaries, loan math and debt planner, repository and payments, migration, reminder logic, Intelligence (including a 30,000-transaction history), Assistant, backup and encryption, restore idempotence, invalid input and the app-lock policy. The CI also checks the package id, that there is no INTERNET permission, that the release is not debuggable, and the APK build.
+- **Emulator tests** (every push, Android 14 x86_64 emulator on GitHub Actions, `.github/workflows/emulator.yml`): every tab and Settings, seeded data on the Subscriptions, EMI and Transactions screens, Add Expense form validation and save, Intelligence and Assistant, the system notification-permission dialog, notifications posted once and not repeated, backup, restore and CSV through real files (including a wrong password), duplicate-save protection, data persisting after the process is killed, the daily alarm being registered and re-registered after a reboot, the app-lock fallback and secure-window flag, and a smoke run of the minified release build.
+- **Never tested on a physical device:** real biometrics, the on-screen keyboard, the Android file-picker screens, a real 09:00 notification, battery-saver and manufacturer background limits, and other screen sizes. Emulator results are not a substitute for these.
 
 ## Known limitations
 

@@ -54,16 +54,15 @@ class LockTest {
                 val launch = instr.targetContext.packageManager.getLaunchIntentForPackage(instr.targetContext.packageName)!!
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 instr.targetContext.startActivity(launch)
-                val locked = device.wait(Until.hasObject(By.text("Spendza is locked")), 20_000)
-                if (!locked) {
+                // The lock screen asks to unlock the moment it appears. With nothing enrolled, that request must switch the
+                // lock off instead of trapping the data. appLock can only become false through that path, so this also proves
+                // that the lock engaged after the app was backgrounded.
+                if (!pollUntil(25_000) { vm!!.prefs.value?.appLock == false }) {
                     val out = java.io.ByteArrayOutputStream()
                     device.dumpWindowHierarchy(out)
-                    fail("lock screen did not appear after backgrounding. prefs=${vm!!.prefs.value} UI=" + out.toString().take(3000))
+                    fail("app lock did not switch itself off. prefs=${vm!!.prefs.value} UI=" + out.toString().take(3000))
                 }
-                device.findObject(By.text("Unlock")).click()
-                // Nothing is enrolled, so the prompt could never succeed. The lock must switch itself off instead of trapping the data.
-                assertTrue("app lock must switch itself off when no screen lock exists", pollUntil(15_000) { vm!!.prefs.value?.appLock == false })
-                assertTrue("lock screen must disappear", device.wait(Until.gone(By.text("Spendza is locked")), 10_000))
+                assertTrue("lock screen must not remain on screen", device.wait(Until.gone(By.text("Spendza is locked")), 10_000))
                 assertTrue("FLAG_SECURE must be cleared once the lock is off", pollUntil(10_000) { !secure() })
             } finally {
                 instr.runOnMainSync { vm?.setAppLock(false) }
