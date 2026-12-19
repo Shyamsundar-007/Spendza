@@ -1,5 +1,12 @@
 package com.spendza.app.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Autorenew
+import com.spendza.app.data.BudgetLevel
+import com.spendza.app.data.IntelInput
+import com.spendza.app.data.Intelligence
+
 import androidx.compose.material.icons.outlined.Settings
 
 import androidx.compose.animation.AnimatedContent
@@ -160,10 +167,28 @@ private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
+private fun ShortcutCard(label: String, sub: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val c = Sp.c
+    SpCard(modifier.pressable(haptic = true, onClick = onClick)) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(c.brandSoft), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = c.brand, modifier = Modifier.size(20.dp))
+            }
+            HGap(10)
+            Column {
+                Text(label, style = MaterialTheme.typography.titleSmall, color = c.ink, maxLines = 1)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = c.inkMuted, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
 fun HomeScreen(
     txs: List<TransactionEntity>?, cats: List<CategoryEntity>?, budgets: List<BudgetEntity>?, cur: CurrencyInfo,
     month: YearMonth, onMonth: (YearMonth) -> Unit, onOpenTx: (TransactionEntity) -> Unit,
     onSeeAll: () -> Unit, onSeeAnalytics: () -> Unit, onAdd: () -> Unit, onSettings: () -> Unit,
+    onIntelligence: () -> Unit, onSubscriptions: () -> Unit, onEmis: () -> Unit,
 ) {
     val c = Sp.c
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -257,6 +282,62 @@ fun HomeScreen(
                     MiniStat("Net this month", Money.format(monthTotals.net, cur, false), Modifier.weight(1f))
                 }
             }
+        }
+        Gap(14)
+
+        // Left to spend, daily limit and one insight (current month only)
+        if (month == YearMonth.now()) {
+            val intel = remember(txs, cats, budgets) { IntelInput(txs, cats, budgets, emptyList(), emptyList(), LocalDate.now()) }
+            val daily = remember(intel) { Intelligence.dailyLimit(intel) }
+            val insight = remember(intel) {
+                val a = Intelligence.categoryAlerts(intel).firstOrNull { it.level != BudgetLevel.OK || it.onPaceToExceed }
+                val p = Intelligence.prediction(intel)
+                a?.message ?: if (p.enoughData && p.willOverspend == true) p.explanation else null
+            }
+            SpCard(Modifier.enter(2)) {
+                Column(Modifier.padding(18.dp)) {
+                    if (daily.hasBudget) {
+                        Row {
+                            Column(Modifier.weight(1f)) {
+                                Text("Remaining budget", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+                                Gap(2)
+                                Text(
+                                    Money.format(daily.remainingMinor, cur, false), style = numStyle(22), maxLines = 1,
+                                    color = if (daily.remainingMinor < 0) c.expense else c.ink,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("Safe to spend today", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+                                Gap(2)
+                                Text(
+                                    if (daily.overBudget) "Over budget" else Money.format(daily.perDayMinor, cur, false),
+                                    style = numStyle(22), maxLines = 1, color = if (daily.overBudget) c.expense else c.ink,
+                                )
+                            }
+                        }
+                    } else {
+                        Text("Set a monthly budget in the Budgets tab to see what is left and a safe daily limit.", style = MaterialTheme.typography.bodyMedium, color = c.inkMuted)
+                    }
+                    if (insight != null) {
+                        Gap(12)
+                        HorizontalDivider(color = c.border)
+                        Gap(10)
+                        Text(insight, style = MaterialTheme.typography.bodySmall, color = c.ink)
+                    }
+                    Gap(10)
+                    Text(
+                        "More insights", style = MaterialTheme.typography.labelLarge, color = c.brand,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).pressable(onClick = onIntelligence).padding(vertical = 4.dp),
+                    )
+                }
+            }
+            Gap(14)
+        }
+
+        // Shortcuts
+        Row(Modifier.enter(2), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShortcutCard("Subscriptions", "Bills and renewals", Icons.Outlined.Autorenew, Modifier.weight(1f), onSubscriptions)
+            ShortcutCard("EMIs", "Loans and debt", Icons.Outlined.AccountBalance, Modifier.weight(1f), onEmis)
         }
         Gap(14)
 

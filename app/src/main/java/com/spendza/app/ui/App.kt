@@ -218,6 +218,9 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                         onSeeAll = { goTab(AppTab.TRANSACTIONS) },
                         onSeeAnalytics = { goTab(AppTab.ANALYTICS) },
                         onSettings = { nav.navigate(ROUTE_SETTINGS) },
+                        onIntelligence = { goTab(AppTab.INTELLIGENCE) },
+                        onSubscriptions = { nav.navigate(ROUTE_SUBS) },
+                        onEmis = { nav.navigate(ROUTE_EMIS) },
                         onAdd = { sheet = SheetTarget.Add(TxType.EXPENSE) },
                     )
                 }

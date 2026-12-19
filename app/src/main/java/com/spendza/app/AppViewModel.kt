@@ -63,8 +63,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- transactions ----
+    private val dupGuard = DuplicateGuard()
+
     fun saveTransaction(t: TransactionEntity, recurrence: Freq?) = guarded("Could not save") {
         val isNew = t.id == 0L
+        if (isNew && dupGuard.isDuplicate("${t.type}|${t.amountMinor}|${t.categoryId}|${t.epochDay}|${t.note}|$recurrence")) return@guarded
         if (isNew && recurrence != null) {
             repo.addRecurring(
                 RecurringEntity(

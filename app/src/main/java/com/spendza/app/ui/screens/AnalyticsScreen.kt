@@ -168,17 +168,10 @@ fun AnalyticsScreen(txs: List<TransactionEntity>?, cats: List<CategoryEntity>?, 
                     Text("No expenses in this period.", style = MaterialTheme.typography.bodyMedium, color = c.inkMuted)
                 } else {
                     val total = expenseByCat.sumOf { it.second }
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        DonutChart(
-                            expenseByCat.map { (id, v) -> v.toFloat() to Color(catMap[id]?.color ?: 0xFF8A8F87L) },
-                            Modifier.width(210.dp),
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Spent", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
-                                AnimatedAmount(total, cur, numStyle(22), c.ink, decimals = false)
-                            }
-                        }
-                    }
+                    Text("Total spent", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+                    AnimatedAmount(total, cur, numStyle(28), c.ink, decimals = false)
+                    Gap(10)
+                    StackedBar(expenseByCat.map { (id, v) -> v.toFloat() to Color(catMap[id]?.color ?: 0xFF8A8F87L) })
                     Gap(12)
                     expenseByCat.forEachIndexed { i, (id, v) ->
                         val cat = catMap[id]
