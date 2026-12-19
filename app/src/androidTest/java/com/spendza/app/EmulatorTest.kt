@@ -23,6 +23,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.spendza.app.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -93,10 +96,10 @@ class EmulatorTest {
     @Test fun t2_seededDataAppearsOnItsScreens() {
         rule.startIfOnboarding(); seed()
         rule.openTab("Home")
-        rule.onAllNodesWithText("Subscriptions")[0].performClick()
+        rule.onAllNodesWithText("Subscriptions")[0].performScrollTo().performClick()
         rule.waitForText("Netflix")
         back(); rule.waitForDesc("Settings")
-        rule.onAllNodesWithText("EMIs")[0].performClick()
+        rule.onAllNodesWithText("EMIs")[0].performScrollTo().performClick()
         rule.waitForText("Bike loan")
         back(); rule.waitForDesc("Settings")
         rule.openTab("Transactions")
@@ -221,25 +224,34 @@ class EmulatorTest {
         assertTrue(text.contains("Emulator coffee") && text.contains("Netflix") && text.contains("Bike loan"))
     }
 
+    private fun pollUntil(timeoutMs: Long, cond: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) { if (cond()) return true; Thread.sleep(200) }
+        return cond()
+    }
+
     @Test fun t8_appLockWithoutAnyScreenLockUnlocksItselfAndSecureFlagFollowsTheSetting() {
         rule.startIfOnboarding()
         val status = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
         assumeTrue("This image has a screen lock or biometrics enrolled", status == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED)
         val vm = vm()
+        val instr = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instr)
         fun secure() = rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
         try {
             onMain { vm.setAppLock(true) }
-            rule.waitUntil(10_000) { secure() }
+            assertTrue("FLAG_SECURE must be set while app lock is on", pollUntil(10_000) { secure() })
             rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
             rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            rule.waitForText("Spendza is locked")
-            rule.onNodeWithText("Unlock").performClick()
+            // UiAutomator looks at what is really on screen, independent of Compose's test hooks.
+            assertTrue("lock screen must appear after the app was backgrounded", device.wait(Until.hasObject(By.text("Spendza is locked")), 20_000))
+            device.findObject(By.text("Unlock")).click()
             // Nothing is enrolled, so the prompt could never succeed. The lock must switch itself off instead of trapping the data.
-            rule.waitUntil(15_000) { vm.prefs.value?.appLock == false }
-            rule.waitUntil(10_000) { rule.onAllNodesWithText("Spendza is locked").fetchSemanticsNodes().isEmpty() }
-            rule.waitUntil(10_000) { !secure() }
+            assertTrue("app lock must switch itself off when no screen lock exists", pollUntil(15_000) { vm.prefs.value?.appLock == false })
+            assertTrue("lock screen must disappear", device.wait(Until.gone(By.text("Spendza is locked")), 10_000))
+            assertTrue("FLAG_SECURE must be cleared once the lock is off", pollUntil(10_000) { !secure() })
         } finally {
-            onMain { vm.setAppLock(false) }
+            instr.runOnMainSync { vm.setAppLock(false) }
         }
     }
 }

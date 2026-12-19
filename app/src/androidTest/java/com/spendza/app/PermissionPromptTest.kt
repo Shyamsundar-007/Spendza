@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.content.ContextCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,7 +33,7 @@ class PermissionPromptTest {
         assumeTrue("Runtime notification permission needs Android 13+", Build.VERSION.SDK_INT >= 33)
         rule.startIfOnboarding()
         assumeTrue("Permission was already granted on this image", !granted())
-        rule.onAllNodesWithText("EMIs")[0].performClick()
+        rule.onAllNodesWithText("EMIs")[0].performScrollTo().performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val allow = device.wait(Until.findObject(By.res("com.android.permissioncontroller:id/permission_allow_button")), 20_000)
             ?: device.wait(Until.findObject(By.text("Allow")), 5_000)
