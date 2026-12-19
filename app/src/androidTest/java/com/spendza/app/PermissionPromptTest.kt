@@ -35,8 +35,10 @@ class PermissionPromptTest {
         assumeTrue("Permission was already granted on this image", !granted())
         rule.onAllNodesWithText("EMIs")[0].performScrollTo().performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val allow = device.wait(Until.findObject(By.res("com.android.permissioncontroller:id/permission_allow_button")), 20_000)
-            ?: device.wait(Until.findObject(By.text("Allow")), 5_000)
+        val allowRes = By.res("com.android.permissioncontroller:id/permission_allow_button")
+        // waitUntil keeps Compose's test clock running, which the screen needs in order to launch the permission request.
+        rule.waitUntil(30_000) { device.hasObject(allowRes) || device.hasObject(By.text("Allow")) }
+        val allow = device.findObject(allowRes) ?: device.findObject(By.text("Allow"))
         assertNotNull("System notification permission dialog did not appear", allow)
         allow.click()
         rule.waitUntil(15_000) { granted() }

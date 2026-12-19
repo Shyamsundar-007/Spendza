@@ -34,7 +34,8 @@ check_alarm() {
 }
 
 run_instrument com.spendza.app.PermissionPromptTest "System notification permission dialog (fresh install)"
-run_instrument com.spendza.app.EmulatorTest "UI flows, form validation, notifications, backup/restore/CSV, app lock"
+run_instrument com.spendza.app.EmulatorTest "UI flows, form validation, notifications, backup/restore/CSV"
+run_instrument com.spendza.app.LockTest "App lock: lock screen, lock-out fallback, secure window flag"
 check_alarm "daily reminder alarm is registered"
 
 adb shell am force-stop "$APP"

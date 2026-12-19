@@ -223,35 +223,4 @@ class EmulatorTest {
         val text = csv.readText()
         assertTrue(text.contains("Emulator coffee") && text.contains("Netflix") && text.contains("Bike loan"))
     }
-
-    private fun pollUntil(timeoutMs: Long, cond: () -> Boolean): Boolean {
-        val end = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < end) { if (cond()) return true; Thread.sleep(200) }
-        return cond()
-    }
-
-    @Test fun t8_appLockWithoutAnyScreenLockUnlocksItselfAndSecureFlagFollowsTheSetting() {
-        rule.startIfOnboarding()
-        val status = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
-        assumeTrue("This image has a screen lock or biometrics enrolled", status == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED)
-        val vm = vm()
-        val instr = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instr)
-        fun secure() = rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
-        try {
-            onMain { vm.setAppLock(true) }
-            assertTrue("FLAG_SECURE must be set while app lock is on", pollUntil(10_000) { secure() })
-            rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-            rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-            // UiAutomator looks at what is really on screen, independent of Compose's test hooks.
-            assertTrue("lock screen must appear after the app was backgrounded", device.wait(Until.hasObject(By.text("Spendza is locked")), 20_000))
-            device.findObject(By.text("Unlock")).click()
-            // Nothing is enrolled, so the prompt could never succeed. The lock must switch itself off instead of trapping the data.
-            assertTrue("app lock must switch itself off when no screen lock exists", pollUntil(15_000) { vm.prefs.value?.appLock == false })
-            assertTrue("lock screen must disappear", device.wait(Until.gone(By.text("Spendza is locked")), 10_000))
-            assertTrue("FLAG_SECURE must be cleared once the lock is off", pollUntil(10_000) { !secure() })
-        } finally {
-            instr.runOnMainSync { vm.setAppLock(false) }
-        }
-    }
 }
