@@ -19,17 +19,18 @@ jobs:
           echo "160371970ddb0c8c6c46b7e519f793f15a205316639b93f97d73c802a62a15b7  app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp" | sha256sum -c -
           echo "43dad35c664386484285b4b927e645d80b82c3a2ada7ff58b103b26300619907  app/src/main/res/drawable-nodpi/spendza_logo.webp" | sha256sum -c -
 
-      - name: Verify launcher icons are transparent RGBA bitmaps
+      - name: Verify launcher icons (adaptive, opaque teal background, transparent foreground, no white tile)
         run: |
-          for e in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-            d=${e%%:*}; s=${e##*:}
-            for n in ic_launcher ic_launcher_round; do
-              f="app/src/main/res/mipmap-$d/$n.png"
-              file "$f" | grep -q "PNG image data, $s x $s, 8-bit/color RGBA" || { echo "::error::$f is not a ${s}px RGBA PNG"; file "$f"; exit 1; }
-            done
-          done
-          if ls app/src/main/res/mipmap-anydpi* >/dev/null 2>&1; then echo "::error::adaptive icon definitions must not return: launchers paint their transparent background black"; exit 1; fi
-          echo "Launcher icons: 10 transparent RGBA PNGs, no adaptive icon."
+          python3 -m pip install --quiet pillow
+          python3 scripts/check-icons.py
+
+      - name: Upload icon preview sheet
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: icon-preview
+          path: icon-preview/*
+          if-no-files-found: ignore
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v4
@@ -73,13 +74,14 @@ jobs:
           if "$AAPT" dump badging "$REL" | grep -q "application-debuggable"; then echo "release build is debuggable"; exit 1; fi
           echo "release build is not debuggable"
 
-      - name: Verify the built APK ships transparent bitmap launcher icons
+      - name: Verify the built APK ships the adaptive launcher icon and the legacy bitmaps
         run: |
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           APK=app/build/outputs/apk/debug/app-debug.apk
           "$AAPT" dump badging "$APK" | grep -E "application-label:|application-icon"
-          if "$AAPT" dump badging "$APK" | grep "application-icon" | grep -q "\.xml"; then echo "::error::launcher icon resolves to an XML (adaptive) icon"; exit 1; fi
-          unzip -l "$APK" | grep -E "mipmap.*ic_launcher"
+          "$AAPT" dump badging "$APK" | grep "application-icon" | grep -q "\.xml" || { echo "::error::no adaptive (XML) launcher icon in the APK"; exit 1; }
+          "$AAPT" dump badging "$APK" | grep "application-icon" | grep -q "\.png" || { echo "::error::no legacy PNG launcher icon in the APK"; exit 1; }
+          unzip -l "$APK" | grep -E "ic_launcher|mipmap"
 
       - name: Signing pipeline self-test (throwaway key, never published)
         run: |
