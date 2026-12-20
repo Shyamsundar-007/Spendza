@@ -40,6 +40,17 @@ class CategoryFlowTest {
     private fun addTile(): Rect = rule.onNodeWithContentDescription("Add category").fetchSemanticsNode().boundsInRoot
     private fun before(a: Rect, b: Rect) = a.top < b.top - 1f || (abs(a.top - b.top) <= 1f && a.left < b.left)
 
+    /** Layout is read while the sheet may still be settling, so wait for the final layout; on failure show the real bounds. */
+    private fun eventually(msg: String, vararg names: String, cond: () -> Boolean) {
+        try {
+            rule.waitUntil(6_000) { runCatching(cond).getOrDefault(false) }
+        } catch (e: ComposeTimeoutException) {
+            val seen = names.joinToString { n -> n + "=" + runCatching { bounds(n) }.getOrNull() } +
+                ", Add=" + runCatching { addTile() }.getOrNull()
+            fail("$msg [$seen]")
+        }
+    }
+
     /** Keeps the shared emulator data as it was (a longer Transactions list would hide rows other tests look for). */
     private fun removeTransactionsIn(categoryId: Long) = runBlocking {
         db.transactionDao().getAll().filter { it.categoryId == categoryId }.forEach { db.transactionDao().delete(it) }
@@ -81,7 +92,7 @@ class CategoryFlowTest {
         rule.startIfOnboarding(); waitForSeed()
         openNewTransactionSheet()
         assertTrue("Other must not be offered as a tile", rule.onAllNodesWithText("Other").fetchSemanticsNodes().isEmpty())
-        assertTrue("Add must follow Personal Care", before(bounds("Personal Care"), addTile()))
+        eventually("Add must follow Personal Care", "Personal Care") { before(bounds("Personal Care"), addTile()) }
 
         rule.onAllNodes(hasSetTextAction())[0].performTextInput("75")
         rule.onNodeWithContentDescription("Add category").performScrollTo().performClick()
@@ -99,9 +110,10 @@ class CategoryFlowTest {
         rule.waitForText("Fitness")
         rule.waitUntil(10_000) { rule.onAllNodesWithText("New category").fetchSemanticsNodes().isEmpty() }
         rule.waitForText("75")
-        val pc = bounds("Personal Care"); val fit = bounds("Fitness"); val add = addTile()
-        assertTrue(before(pc, fit)); assertTrue(before(fit, add))
-        assertTrue("Add is directly after Fitness on the same row", abs(fit.top - add.top) <= 1f)
+        eventually("Fitness must sit between Personal Care and Add", "Personal Care", "Fitness") {
+            before(bounds("Personal Care"), bounds("Fitness")) && before(bounds("Fitness"), addTile())
+        }
+        eventually("Add is directly after Fitness on the same row", "Fitness") { abs(bounds("Fitness").top - addTile().top) <= 1f }
 
         val fitness = cats().first { it.name == "Fitness" }
         assertEquals(TxType.EXPENSE, fitness.kind); assertFalse(fitness.isDefault)
@@ -126,8 +138,9 @@ class CategoryFlowTest {
         rule.waitForText("New income")
         rule.waitForText("Gift")
         assertTrue(rule.onAllNodesWithText("Income").fetchSemanticsNodes().size >= 2)
-        assertTrue(before(bounds("Gift"), bounds("Pocket Money")))
-        assertTrue(before(bounds("Pocket Money"), addTile()))
+        eventually("Gift, Pocket Money, then Add", "Gift", "Pocket Money") {
+            before(bounds("Gift"), bounds("Pocket Money")) && before(bounds("Pocket Money"), addTile())
+        }
 
         rule.onNodeWithContentDescription("Add category").performScrollTo().performClick()
         rule.waitForText("New category")
@@ -140,8 +153,9 @@ class CategoryFlowTest {
         rule.waitForText("New income")
         rule.waitForText("Freelance")
         rule.waitUntil(10_000) { rule.onAllNodesWithText("New category").fetchSemanticsNodes().isEmpty() }
-        assertTrue(before(bounds("Pocket Money"), bounds("Freelance")))
-        assertTrue(before(bounds("Freelance"), addTile()))
+        eventually("Freelance must sit between Pocket Money and Add", "Pocket Money", "Freelance") {
+            before(bounds("Pocket Money"), bounds("Freelance")) && before(bounds("Freelance"), addTile())
+        }
         val freelance = cats().first { it.name == "Freelance" }
         assertEquals(TxType.INCOME, freelance.kind)
 
