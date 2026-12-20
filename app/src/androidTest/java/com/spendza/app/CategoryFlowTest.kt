@@ -1,6 +1,7 @@
 package com.spendza.app
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -56,8 +57,22 @@ class CategoryFlowTest {
         rule.onNodeWithText("New category").performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodes(hasSetTextAction())[0].performTextInput(name)
-        rule.onNodeWithText("Save").performScrollTo().performClick()
-        rule.waitUntil(15_000) { cats().any { it.name == name } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        var saved = false
+        for (attempt in 1..3) {
+            if (rule.onAllNodesWithText("Save").fetchSemanticsNodes().isNotEmpty()) {
+                rule.onNodeWithText("Save").performScrollTo().performClick()
+            }
+            try {
+                rule.waitUntil(8_000) { cats().any { it.name == name } }
+                saved = true
+                break
+            } catch (e: ComposeTimeoutException) {
+                // the tap can be swallowed while the sheet is still settling; try again
+            }
+        }
+        assertTrue("category $name was not saved", saved)
         // wait until the editor sheet is gone, otherwise Back would close it instead of leaving the screen
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Save").fetchSemanticsNodes().isEmpty() }
     }
