@@ -80,8 +80,11 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           "$AAPT" dump badging "$APK" | grep -E "application-label:|application-icon"
           "$AAPT" dump badging "$APK" | grep "application-icon" | grep -q "\.xml" || { echo "::error::no adaptive (XML) launcher icon in the APK"; exit 1; }
-          "$AAPT" dump badging "$APK" | grep "application-icon" | grep -q "\.png" || { echo "::error::no legacy PNG launcher icon in the APK"; exit 1; }
+          # badging lists only the winning (adaptive) resource, so the legacy bitmaps are checked in the file listing
           unzip -l "$APK" | grep -E "ic_launcher|mipmap"
+          LEGACY=$(unzip -l "$APK" | grep -cE "mipmap-[a-z]+dpi[^ ]*/ic_launcher(_round)?\.png" || true)
+          echo "legacy launcher PNGs in APK: $LEGACY"
+          [ "$LEGACY" -ge 10 ] || { echo "::error::expected 10 legacy launcher PNGs (5 densities x round/square), found $LEGACY"; exit 1; }
 
       - name: Signing pipeline self-test (throwaway key, never published)
         run: |
