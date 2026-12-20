@@ -43,6 +43,7 @@ for attempt in 1 2; do
   if [ "$attempt" = "2" ]; then fail "System notification permission dialog"; else adb shell am force-stop "$APP"; sleep 5; fi
 done
 run_instrument com.spendza.app.EmulatorTest "UI flows, form validation, notifications, backup/restore/CSV"
+run_instrument com.spendza.app.CategoryFlowTest "Category Add tile: navigation, ordering, immediate refresh"
 run_instrument com.spendza.app.LockTest "App lock: lock screen, lock-out fallback, secure window flag"
 check_alarm "daily reminder alarm is registered"
 

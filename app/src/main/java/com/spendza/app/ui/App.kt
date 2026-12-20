@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -95,12 +97,13 @@ enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
 }
 
 sealed interface SheetTarget {
-    data class Add(val type: TxType) : SheetTarget
-    data class Edit(val t: TransactionEntity) : SheetTarget
+    data class Add(val type: TxType, val draft: TxDraft? = null) : SheetTarget
+    data class Edit(val t: TransactionEntity, val draft: TxDraft? = null) : SheetTarget
     data class Detail(val t: TransactionEntity) : SheetTarget
 }
 
-private const val ROUTE_CATEGORIES = "categories"
+private const val ROUTE_CATEGORIES = "categories?kind={kind}"
+private fun categoriesRoute(kind: TxType) = "categories?kind=" + kind.name
 private const val ROUTE_RECURRING = "recurring"
 private const val ROUTE_SUBS = "subscriptions"
 private const val ROUTE_EMIS = "emis"
@@ -167,6 +170,12 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
     val snack = remember { SnackbarHostState() }
     val haptic = LocalHapticFeedback.current
     var sheet by remember { mutableStateOf<SheetTarget?>(null) }
+    // Set when the Add tile sends the user to Categories; going back reopens the sheet with the form as they left it.
+    var returnTo by remember { mutableStateOf<SheetTarget?>(null) }
+    LaunchedEffect(current) {
+        val back = returnTo
+        if (back != null && AppTab.entries.any { it.route == current }) { sheet = back; returnTo = null }
+    }
 
     LaunchedEffect(Unit) {
         vm.events.collect { e ->
@@ -260,7 +269,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                         BackHeader("Settings") { nav.popBackStack() }
                         SettingsScreen(
                             vm, p, hasSamples = txs?.any { it.isSample } == true,
-                            onCategories = { nav.navigate(ROUTE_CATEGORIES) },
+                            onCategories = { nav.navigate(categoriesRoute(TxType.EXPENSE)) },
                             onRecurring = { nav.navigate(ROUTE_RECURRING) },
                             onSubscriptions = { nav.navigate(ROUTE_SUBS) },
                             onEmis = { nav.navigate(ROUTE_EMIS) },
@@ -290,12 +299,15 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                 }
                 composable(
                     ROUTE_CATEGORIES,
+                    arguments = listOf(navArgument("kind") { type = NavType.StringType; defaultValue = TxType.EXPENSE.name }),
                     enterTransition = { slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(300)) },
                     popExitTransition = { slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(220)) },
-                ) {
+                ) { entry ->
                     Box(Modifier.navigationBarsPadding()) {
                         CategoriesScreen(
-                            cats, txs, cur, onBack = { nav.popBackStack() },
+                            cats, txs, cur,
+                            initialKind = if (entry.arguments?.getString("kind") == TxType.INCOME.name) TxType.INCOME else TxType.EXPENSE,
+                            onBack = { nav.popBackStack() },
                             onSave = { vm.saveCategory(it) }, onDelete = { vm.deleteCategory(it) },
                         )
                     }
@@ -347,10 +359,14 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
             is SheetTarget.Add -> TransactionSheet(
                 initial = null, defaultType = s.type, categories = cats ?: emptyList(), cur = cur,
                 onDismiss = { sheet = null }, onSave = { t, f -> vm.saveTransaction(t, f) },
+                draft = s.draft,
+                onAddCategory = { d -> returnTo = SheetTarget.Add(d.type, d); nav.navigate(categoriesRoute(d.type)) },
             )
             is SheetTarget.Edit -> TransactionSheet(
                 initial = s.t, defaultType = s.t.type, categories = cats ?: emptyList(), cur = cur,
                 onDismiss = { sheet = null }, onSave = { t, f -> vm.saveTransaction(t, f) },
+                draft = s.draft,
+                onAddCategory = { d -> returnTo = SheetTarget.Edit(s.t, d); nav.navigate(categoriesRoute(d.type)) },
             )
             is SheetTarget.Detail -> TransactionDetailSheet(
                 t = s.t, cat = cats?.firstOrNull { it.id == s.t.categoryId }, cur = cur,

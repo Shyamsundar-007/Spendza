@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -61,12 +62,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.spendza.app.data.CategoryEntity
+import com.spendza.app.data.CategoryPicker
 import com.spendza.app.data.CurrencyInfo
 import com.spendza.app.data.DefaultCategories
 import com.spendza.app.data.Freq
@@ -102,31 +106,60 @@ private fun CategoryChoice(cat: CategoryEntity, selected: Boolean, onClick: () -
     }
 }
 
+/** The in-progress form, handed back when the sheet reopens after the user returns from creating a category. */
+data class TxDraft(
+    val type: TxType, val amountText: String, val categoryId: Long?, val epochDay: Long,
+    val note: String, val repeat: Boolean, val freq: Freq,
+)
+
+/** Action tile, always last in the grid. Not a category: it is never selected, saved or counted. */
+@Composable
+private fun AddCategoryTile(onClick: () -> Unit) {
+    val c = Sp.c
+    Column(
+        Modifier.width(76.dp).semantics(mergeDescendants = true) { contentDescription = "Add category" }
+            .pressable(haptic = true, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
+                .background(c.brand.copy(alpha = 0.10f))
+                .border(1.5.dp, c.brand, RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Outlined.Add, null, tint = c.brand, modifier = Modifier.size(26.dp)) }
+        Text(
+            "Add", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = c.brand, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
 /** Add / edit sheet for both expenses and income. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TransactionSheet(
     initial: TransactionEntity?, defaultType: TxType, categories: List<CategoryEntity>, cur: CurrencyInfo,
     onDismiss: () -> Unit, onSave: (TransactionEntity, Freq?) -> Unit,
+    draft: TxDraft? = null, onAddCategory: (TxDraft) -> Unit = {},
 ) {
     val c = Sp.c
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var type by rememberSaveable { mutableStateOf(initial?.type ?: defaultType) }
-    var amountText by rememberSaveable { mutableStateOf(initial?.let { Money.toPlain(it.amountMinor).removeSuffix(".00") } ?: "") }
-    var categoryId by rememberSaveable { mutableStateOf(initial?.categoryId) }
-    var epochDay by rememberSaveable { mutableStateOf(initial?.epochDay ?: LocalDate.now().toEpochDay()) }
-    var note by rememberSaveable { mutableStateOf(initial?.note ?: "") }
-    var repeat by rememberSaveable { mutableStateOf(false) }
-    var freq by rememberSaveable { mutableStateOf(Freq.MONTHLY) }
+    var type by rememberSaveable { mutableStateOf(draft?.type ?: initial?.type ?: defaultType) }
+    var amountText by rememberSaveable { mutableStateOf(draft?.amountText ?: initial?.let { Money.toPlain(it.amountMinor).removeSuffix(".00") } ?: "") }
+    var categoryId by rememberSaveable { mutableStateOf(if (draft != null) draft.categoryId else initial?.categoryId) }
+    var epochDay by rememberSaveable { mutableStateOf(draft?.epochDay ?: initial?.epochDay ?: LocalDate.now().toEpochDay()) }
+    var note by rememberSaveable { mutableStateOf(draft?.note ?: initial?.note ?: "") }
+    var repeat by rememberSaveable { mutableStateOf(draft?.repeat ?: false) }
+    var freq by rememberSaveable { mutableStateOf(draft?.freq ?: Freq.MONTHLY) }
     var amountError by remember { mutableStateOf<String?>(null) }
     var categoryError by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     val shake = remember { Animatable(0f) }
     val focus = remember { FocusRequester() }
-    val options = remember(categories, type) { categories.filter { it.kind == type } }
+    val options = remember(categories, type) { CategoryPicker.options(categories, type, keepId = initial?.categoryId ?: draft?.categoryId) }
 
     LaunchedEffect(type) { if (categoryId != null && options.none { it.id == categoryId }) categoryId = null }
     LaunchedEffect(Unit) { if (initial == null) { delay(300); runCatching { focus.requestFocus() } } }
@@ -202,6 +235,10 @@ fun TransactionSheet(
                 options.forEach { cat ->
                     CategoryChoice(cat, selected = cat.id == categoryId, onClick = { categoryId = cat.id; categoryError = false })
                 }
+                AddCategoryTile(onClick = {
+                    onAddCategory(TxDraft(type, amountText, categoryId, epochDay, note, repeat, freq))
+                    close()
+                })
             }
             if (categoryError) Text("Pick a category", style = MaterialTheme.typography.bodySmall, color = c.expense)
             Gap(18)
@@ -385,6 +422,7 @@ fun CategoryEditorSheet(
                         val n = name.trim()
                         when {
                             n.isEmpty() -> error = "Give it a name"
+                            CategoryPicker.isReservedName(n) && n != initial?.name -> error = "That name is reserved for the Add button"
                             n.lowercase() in takenNames && n.lowercase() != initial?.name?.lowercase() -> error = "That name already exists"
                             else -> {
                                 onSave(

@@ -20,20 +20,36 @@ val MIGRATION_1_2_SQL: List<String> = listOf(
     "CREATE UNIQUE INDEX IF NOT EXISTS `index_loan_payments_loanId_dueEpochDay` ON `loan_payments` (`loanId`, `dueEpochDay`)",
 )
 
+/**
+ * Version 3 renames the default income category "Regular Income" to "Income" in place (same id, icon, colour and
+ * default flag), so every transaction, budget, recurring rule and loan keeps pointing at it. A custom income category
+ * already called "Income" is renamed first so no duplicate appears. No tables change.
+ */
+val MIGRATION_2_3_SQL: List<String> = listOf(
+    "UPDATE categories SET name = 'Income (' || id || ')' WHERE kind = 'INCOME' AND isDefault = 0 AND lower(name) = 'income' AND EXISTS (SELECT 1 FROM categories WHERE kind = 'INCOME' AND isDefault = 1 AND name = 'Regular Income')",
+    "UPDATE categories SET name = 'Income' WHERE kind = 'INCOME' AND isDefault = 1 AND name = 'Regular Income'",
+)
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_2_3_SQL.forEach { db.execSQL(it) }
+    }
+}
+
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         MIGRATION_1_2_SQL.forEach { db.execSQL(it) }
     }
 }
 
-val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
 @Database(
     entities = [
         CategoryEntity::class, TransactionEntity::class, BudgetEntity::class, RecurringEntity::class,
         SubscriptionEntity::class, SubscriptionPaymentEntity::class, LoanEntity::class, LoanPaymentEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -51,8 +67,8 @@ abstract class AppDatabase : RoomDatabase() {
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) { instance ?: build(context).also { instance = it } }
 
-        fun build(context: Context): AppDatabase =
-            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "spendza.db")
+        fun build(context: Context, name: String = "spendza.db"): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
                 .addMigrations(*MIGRATIONS)
                 .build()
     }

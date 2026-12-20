@@ -303,9 +303,10 @@ fun SettingsScreen(
 fun CategoriesScreen(
     cats: List<CategoryEntity>?, txs: List<TransactionEntity>?, cur: CurrencyInfo,
     onBack: () -> Unit, onSave: (CategoryEntity) -> Unit, onDelete: (Long) -> Unit,
+    initialKind: TxType = TxType.EXPENSE,
 ) {
     val c = Sp.c
-    var kindIdx by remember { mutableStateOf(0) }
+    var kindIdx by remember(initialKind) { mutableStateOf(if (initialKind == TxType.INCOME) 1 else 0) }
     var editing by remember { mutableStateOf<CategoryEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
     val kind = if (kindIdx == 0) TxType.EXPENSE else TxType.INCOME

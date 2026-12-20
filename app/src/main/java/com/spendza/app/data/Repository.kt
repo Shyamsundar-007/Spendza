@@ -34,6 +34,8 @@ class Repository(private val db: AppDatabase) {
     // ---- categories ----
     suspend fun saveCategory(c: CategoryEntity) {
         require(c.name.isNotBlank()) { "Category name is required" }
+        val renamed = c.id == 0L || cats.get(c.id)?.name != c.name
+        require(!(renamed && CategoryPicker.isReservedName(c.name))) { "\"Add\" is reserved for the Add button" }
         if (c.id == 0L) cats.insert(c.copy(sortOrder = (cats.maxOrder() ?: 0) + 1)) else cats.update(c)
     }
 
@@ -42,7 +44,7 @@ class Repository(private val db: AppDatabase) {
         val c = cats.get(id) ?: return@withTransaction false
         if (c.isDefault) return@withTransaction false
         val defaults = cats.getAll().filter { it.isDefault && it.kind == c.kind }
-        val fallback = defaults.firstOrNull { it.name == "Other" } ?: defaults.first()
+        val fallback = defaults.firstOrNull { it.name == DefaultCategories.OTHER } ?: defaults.first()
         txs.reassign(id, fallback.id)
         recs.reassign(id, fallback.id)
         subDao.reassign(id, fallback.id)

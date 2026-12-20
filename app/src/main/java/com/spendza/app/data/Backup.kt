@@ -95,13 +95,13 @@ object BackupCodec {
 
             fun <T> JSONArray.mapObjs(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
 
-            val cats = o.getJSONArray("categories").mapObjs {
+            val cats = LegacyNames.normalize(o.getJSONArray("categories").mapObjs {
                 CategoryEntity(
                     id = it.getLong("id"), name = it.getString("name"), iconKey = it.getString("icon"),
                     color = it.getLong("color"), kind = TxType.valueOf(it.getString("kind")),
                     isDefault = it.optBoolean("isDefault"), sortOrder = it.optInt("sortOrder"),
                 )
-            }
+            })
             val ids = cats.map { it.id }.toSet()
             require(ids.size == cats.size) { "Backup has duplicate categories" }
 

@@ -37,7 +37,7 @@ class RepositoryTest {
         val all = db.categoryDao().getAll()
         assertEquals(14, all.size)
         assertEquals(11, all.count { it.kind == TxType.EXPENSE })
-        assertEquals(setOf("Regular Income", "Gift", "Pocket Money"), all.filter { it.kind == TxType.INCOME }.map { it.name }.toSet())
+        assertEquals(setOf("Income", "Gift", "Pocket Money"), all.filter { it.kind == TxType.INCOME }.map { it.name }.toSet())
     }
 
     @Test fun addEditDeleteTransaction() = runBlocking {
