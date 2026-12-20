@@ -39,6 +39,11 @@ class CategoryFlowTest {
     private fun addTile(): Rect = rule.onNodeWithContentDescription("Add category").fetchSemanticsNode().boundsInRoot
     private fun before(a: Rect, b: Rect) = a.top < b.top - 1f || (abs(a.top - b.top) <= 1f && a.left < b.left)
 
+    /** Keeps the shared emulator data as it was (a longer Transactions list would hide rows other tests look for). */
+    private fun removeTransactionsIn(categoryId: Long) = runBlocking {
+        db.transactionDao().getAll().filter { it.categoryId == categoryId }.forEach { db.transactionDao().delete(it) }
+    }
+
     private fun openNewTransactionSheet() {
         rule.openTab("Home")
         rule.onNodeWithContentDescription("Add transaction").performClick()
@@ -90,6 +95,7 @@ class CategoryFlowTest {
         rule.onAllNodesWithText("Fitness").onLast().performScrollTo().performClick()
         rule.onNodeWithText("Add expense").performScrollTo().performClick()
         rule.waitUntil(15_000) { runBlocking { db.transactionDao().getAll() }.any { it.amountMinor == 7_500L && it.categoryId == fitness.id } }
+        removeTransactionsIn(fitness.id)
     }
 
     @Test fun b_incomeAddTileOpensIncomeCategoriesAndRegularIncomeIsNowIncome() {
@@ -130,5 +136,6 @@ class CategoryFlowTest {
         rule.waitUntil(15_000) {
             runBlocking { db.transactionDao().getAll() }.any { it.amountMinor == 90_000L && it.type == TxType.INCOME && it.categoryId == freelance.id }
         }
+        removeTransactionsIn(freelance.id)
     }
 }
