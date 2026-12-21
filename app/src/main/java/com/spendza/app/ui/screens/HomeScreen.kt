@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material3.HorizontalDivider
@@ -51,21 +52,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.spendza.app.R
 import com.spendza.app.data.BudgetEntity
 import com.spendza.app.data.CategoryEntity
 import com.spendza.app.data.CurrencyInfo
-import com.spendza.app.data.OVERALL_BUDGET_ID
 import com.spendza.app.data.Money
+import com.spendza.app.data.SpendInsight
+import com.spendza.app.data.SpendInsights
 import com.spendza.app.data.Stats
 import com.spendza.app.data.TransactionEntity
-import com.spendza.app.data.TxType
 import com.spendza.app.ui.AnimatedAmount
 import com.spendza.app.ui.BarPairChart
-import com.spendza.app.ui.CategoryBadge
 import com.spendza.app.ui.EmptyState
 import com.spendza.app.ui.Gap
 import com.spendza.app.ui.HGap
@@ -74,8 +76,6 @@ import com.spendza.app.ui.SkeletonBox
 import com.spendza.app.ui.Sp
 import com.spendza.app.ui.SpButton
 import com.spendza.app.ui.SpCard
-import com.spendza.app.ui.SpProgressBar
-import com.spendza.app.ui.StackedBar
 import com.spendza.app.ui.TxRow
 import com.spendza.app.ui.enter
 import com.spendza.app.ui.monthLabel
@@ -85,7 +85,6 @@ import com.spendza.app.ui.pressable
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToInt
 
 @Composable
 fun budgetColor(frac: Float): Color {
@@ -157,16 +156,6 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
-    val c = Sp.c
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
-        Gap(2)
-        Text(value, style = numStyle(18), color = c.ink, maxLines = 1)
-    }
-}
-
-@Composable
 private fun ShortcutCard(label: String, sub: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     val c = Sp.c
     SpCard(modifier.pressable(haptic = true, onClick = onClick)) {
@@ -179,6 +168,35 @@ private fun ShortcutCard(label: String, sub: String, icon: ImageVector, modifier
                 Text(label, style = MaterialTheme.typography.titleSmall, color = c.ink, maxLines = 1)
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = c.inkMuted, maxLines = 1)
             }
+        }
+    }
+}
+
+@Composable
+private fun SpendInsightCard(insight: SpendInsight, month: YearMonth, modifier: Modifier, onClick: () -> Unit) {
+    val c = Sp.c
+    val period = SpendInsights.period(month, YearMonth.now())
+    val warn = insight is SpendInsight.More
+    val accent = if (warn) c.warning else c.brand
+    SpCard(modifier.testTag("spend_insight").pressable(haptic = true, onClick = onClick)) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(if (warn) c.warning.copy(alpha = 0.14f) else c.brandSoft),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Lightbulb, null, tint = accent, modifier = Modifier.size(20.dp)) }
+            HGap(12)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    SpendInsights.title(insight, period), style = MaterialTheme.typography.titleSmall,
+                    color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    SpendInsights.subtitle(insight, period), style = MaterialTheme.typography.bodySmall,
+                    color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            HGap(8)
+            Icon(Icons.Outlined.ChevronRight, null, tint = c.inkMuted, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -210,7 +228,7 @@ fun HomeScreen(
         if (txs == null || cats == null || budgets == null) {
             SkeletonBox(Modifier.fillMaxWidth().height(176.dp), 22.dp)
             Gap(14)
-            SkeletonBox(Modifier.fillMaxWidth().height(150.dp))
+            SkeletonBox(Modifier.fillMaxWidth().height(64.dp))
             Gap(14)
             SkeletonBox(Modifier.fillMaxWidth().height(210.dp))
             return@Column
@@ -220,13 +238,9 @@ fun HomeScreen(
         val (from, to) = Stats.monthBounds(month)
         val monthTotals = remember(txs, month) { Stats.totals(txs, from, to) }
         val allTime = remember(txs) { Stats.allTime(txs) }
-        val prevExpense = remember(txs, month) {
-            val (a, b) = Stats.monthBounds(month.minusMonths(1))
-            Stats.totals(txs, a, b).expense
-        }
-        val catTotals = remember(txs, month) { Stats.categoryTotals(txs, from, to, TxType.EXPENSE) }
+        val today = LocalDate.now()
+        val spendInsight = remember(txs, month, today) { SpendInsights.compare(txs, month, today) }
         val series = remember(txs, month) { Stats.monthly(txs, month, 6) }
-        val overall = budgets.firstOrNull { it.categoryId == OVERALL_BUDGET_ID }
 
         // Balance hero
         Column(Modifier.fillMaxWidth().enter(0).clip(RoundedCornerShape(22.dp)).background(c.brand).padding(22.dp)) {
@@ -241,48 +255,8 @@ fun HomeScreen(
         }
         Gap(14)
 
-        // Month overview
-        SpCard(Modifier.enter(1)) {
-            Column(Modifier.padding(18.dp)) {
-                Text("Spent in " + monthLabel(month), style = MaterialTheme.typography.labelLarge, color = c.inkMuted)
-                Gap(4)
-                AnimatedAmount(monthTotals.expense, cur, numStyle(30), c.ink)
-                Gap(4)
-                val spent = monthTotals.expense
-                val delta: String
-                val deltaColor: Color
-                if (prevExpense <= 0L) {
-                    delta = "No spending last month to compare"; deltaColor = c.inkMuted
-                } else {
-                    val pct = ((spent - prevExpense) * 100.0 / prevExpense).roundToInt()
-                    delta = when {
-                        pct == 0 -> "Same as last month"
-                        pct < 0 -> "${-pct}% less than last month"
-                        else -> "$pct% more than last month"
-                    }
-                    deltaColor = if (pct <= 0) c.income else c.expense
-                }
-                Text(delta, style = MaterialTheme.typography.bodyMedium, color = deltaColor)
-                if (overall != null) {
-                    Gap(16)
-                    val frac = spent.toFloat() / overall.amountMinor
-                    SpProgressBar(frac, budgetColor(frac))
-                    Gap(6)
-                    Text(
-                        Money.format(spent, cur, false) + " of " + Money.format(overall.amountMinor, cur, false) + " budget",
-                        style = MaterialTheme.typography.bodySmall, color = c.inkMuted,
-                    )
-                }
-                Gap(16)
-                HorizontalDivider(color = c.border)
-                Gap(14)
-                val days = if (month == YearMonth.now()) LocalDate.now().dayOfMonth else month.lengthOfMonth()
-                Row {
-                    MiniStat("Daily average", Money.format(spent / days, cur, false), Modifier.weight(1f))
-                    MiniStat("Net this month", Money.format(monthTotals.net, cur, false), Modifier.weight(1f))
-                }
-            }
-        }
+        // Compact month-over-month spending insight (opens Analytics, same destination as the tab)
+        SpendInsightCard(spendInsight, month, Modifier.enter(1), onSeeAnalytics)
         Gap(14)
 
         // Left to spend, daily limit and one insight (current month only)
@@ -344,7 +318,7 @@ fun HomeScreen(
         // Income vs expense
         SpCard(Modifier.enter(2)) {
             Column(Modifier.padding(18.dp)) {
-                SectionHeader("Income vs expenses", "Insights", onSeeAnalytics)
+                SectionHeader("Income vs expenses", "View Analytics \u2192", onSeeAnalytics)
                 Gap(6)
                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {
                     LegendDot(c.income, "Income")
@@ -354,38 +328,6 @@ fun HomeScreen(
                 BarPairChart(
                     series.map { monthShort(it.first) }, series.map { it.second.income }, series.map { it.second.expense },
                 )
-            }
-        }
-        Gap(14)
-
-        // Category overview
-        SpCard(Modifier.enter(3)) {
-            Column(Modifier.padding(18.dp)) {
-                SectionHeader("Where it went")
-                Gap(10)
-                if (catTotals.isEmpty()) {
-                    Text("No expenses recorded in " + monthLabel(month) + ".", style = MaterialTheme.typography.bodyMedium, color = c.inkMuted)
-                } else {
-                    val total = catTotals.sumOf { it.second }
-                    val top = catTotals.take(6)
-                    val rest = total - top.sumOf { it.second }
-                    val slices = top.map { (id, v) -> v.toFloat() to Color(catMap[id]?.color ?: 0xFF8A8F87L) } +
-                        (if (rest > 0) listOf(rest.toFloat() to c.inkMuted.copy(alpha = 0.4f)) else emptyList())
-                    StackedBar(slices)
-                    Gap(8)
-                    catTotals.take(4).forEach { (id, v) ->
-                        val cat = catMap[id]
-                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CategoryBadge(cat, 36.dp)
-                            HGap(12)
-                            Column(Modifier.weight(1f)) {
-                                Text(cat?.name ?: "Other", style = MaterialTheme.typography.titleSmall, color = c.ink)
-                                Text("${(v * 100.0 / total).roundToInt()}% of spending", style = MaterialTheme.typography.bodySmall, color = c.inkMuted)
-                            }
-                            Text(Money.format(v, cur), style = numStyle(16), color = c.ink)
-                        }
-                    }
-                }
             }
         }
         Gap(14)
