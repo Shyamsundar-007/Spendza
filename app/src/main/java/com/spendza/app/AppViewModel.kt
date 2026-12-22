@@ -8,6 +8,8 @@ import com.spendza.app.data.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
@@ -238,18 +240,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _chat = MutableStateFlow<List<ChatMsg>>(emptyList())
     val chat: StateFlow<List<ChatMsg>> = _chat.asStateFlow()
     private var chatSeq = 0L
+    /** What the last answer was about, so follow-up questions work. Lives only as long as the chat does. */
+    private var conversation = ConvState()
+    /** Bumped by [clearChat] so an answer still being worked out is dropped instead of reappearing. */
+    private var chatGeneration = 0
+    private val chatLock = Mutex()
 
     fun ask(question: String, ctx: AssistantContext) {
         val q = question.trim().take(300)
         if (q.isEmpty()) return
+        val generation = chatGeneration
         viewModelScope.launch {
-            val reply = withContext(Dispatchers.Default) { runCatching { Assistant.reply(q, ctx) }.getOrNull() }
-                ?: AssistantReply("I could not work that out", listOf("Try asking in a different way, or pick one of the suggestions."))
-            _chat.update { it + ChatMsg(++chatSeq, true, q) + ChatMsg(++chatSeq, false, reply = reply) }
+            // One question at a time, so a follow-up always sees the answer before it.
+            chatLock.withLock {
+                if (generation != chatGeneration) return@withLock
+                val state = conversation
+                val result = withContext(Dispatchers.Default) { runCatching { Assistant.respond(q, ctx, state) }.getOrNull() }
+                if (generation != chatGeneration) return@withLock
+                if (result != null) conversation = result.second
+                val reply = result?.first
+                    ?: AssistantReply("I could not work that out", listOf("Try asking in a different way, or pick one of the suggestions."))
+                _chat.update { it + ChatMsg(++chatSeq, true, q) + ChatMsg(++chatSeq, false, reply = reply) }
+            }
         }
     }
 
-    fun clearChat() { _chat.value = emptyList() }
+    fun clearChat() {
+        chatGeneration++
+        conversation = ConvState()
+        _chat.value = emptyList()
+    }
 
     // ---- preferences ----
     fun setTheme(mode: ThemeMode) { viewModelScope.launch { prefsRepo.setTheme(mode) } }

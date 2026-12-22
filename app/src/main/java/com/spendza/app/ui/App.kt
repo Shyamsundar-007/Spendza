@@ -283,14 +283,16 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                     popExitTransition = { slideOutHorizontally(tween(260)) { it / 5 } + fadeOut(tween(220)) },
                 ) {
                     val chat by vm.chat.collectAsStateWithLifecycle()
-                    val ready = txs != null && cats != null && budgets != null && subs != null && loans != null
+                    val ready = txs != null && cats != null && budgets != null && subs != null && loans != null &&
+                        subPays != null && loanPays != null
                     Box(Modifier.navigationBarsPadding()) {
                         AssistantScreen(
                             chat, ready,
                             onAsk = { q ->
                                 val t = txs; val ct = cats; val bu = budgets; val su = subs; val lo = loans
-                                if (t != null && ct != null && bu != null && su != null && lo != null) {
-                                    vm.ask(q, AssistantContext(IntelInput(t, ct, bu, su, lo, LocalDate.now(), p.warnPct), loanPays ?: emptyList()))
+                                val lp = loanPays; val sp = subPays
+                                if (t != null && ct != null && bu != null && su != null && lo != null && lp != null && sp != null) {
+                                    vm.ask(q, AssistantContext(IntelInput(t, ct, bu, su, lo, LocalDate.now(), p.warnPct), lp, sp))
                                 }
                             },
                             onClear = { vm.clearChat() }, onBack = { nav.popBackStack() },

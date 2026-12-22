@@ -45,6 +45,7 @@ done
 run_instrument com.spendza.app.EmulatorTest "UI flows, form validation, notifications, backup/restore/CSV"
 run_instrument com.spendza.app.CategoryFlowTest "Category Add tile: navigation, ordering, immediate refresh"
 run_instrument com.spendza.app.HomeDashboardTest "Home dashboard: insight card, removed cards, section order, Analytics navigation parity"
+run_instrument com.spendza.app.AssistantChatTest "Assistant chat: follow-ups, context across recreation, reset on clear"
 run_instrument com.spendza.app.IconTest "Launcher icon: adaptive, opaque teal background, transparent foreground, no white tile"
 run_instrument com.spendza.app.LockTest "App lock: lock screen, lock-out fallback, secure window flag"
 check_alarm "daily reminder alarm is registered"
