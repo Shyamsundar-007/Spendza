@@ -92,7 +92,9 @@ internal object Handlers {
         lines.add("You spent ${inr(total)} ${at(p)}.")
         lines.add("${list.size} transaction${if (list.size == 1) "" else "s"}.")
         val elapsed = (min(p.to, e.today.toEpochDay()) - p.from + 1).toInt()
-        if (elapsed >= 2 && p.kind != PeriodKind.DAY && p.kind != PeriodKind.ALL) lines.add("About ${inr(total / elapsed)} a day over $elapsed days.")
+        val later = Facts.sum(list.filter { it.epochDay > e.today.toEpochDay() })
+        if (elapsed >= 2 && p.kind != PeriodKind.DAY && p.kind != PeriodKind.ALL) lines.add("About ${inr((total - later) / elapsed)} a day over $elapsed days.")
+        if (later > 0) lines.add("The total includes ${inr(later)} dated after today.")
         val obl = Facts.sum(list.filter { Facts.isObligation(it, e.linked) })
         if (obl > 0) lines.add("Of this, ${inr(obl)} is EMI and subscription payments you recorded.")
         Facts.byCategory(list).maxByOrNull { it.value }?.let { lines.add("Biggest category: ${e.name(it.key)} ${inr(it.value)} (${pct(it.value, total)}%).") }
@@ -173,7 +175,7 @@ internal object Handlers {
     }
 
     fun highestMonth(e: E): AssistantReply {
-        val by = e.i.txs.filter { it.type == TxType.EXPENSE }.groupBy { YearMonth.from(java.time.LocalDate.ofEpochDay(it.epochDay)) }
+        val by = e.i.txs.filter { it.type == TxType.EXPENSE && it.epochDay <= e.today.toEpochDay() }.groupBy { YearMonth.from(java.time.LocalDate.ofEpochDay(it.epochDay)) }
             .mapValues { x -> x.value.sumOf { it.amountMinor } }.entries.sortedByDescending { it.value }
         if (by.isEmpty()) return r("Highest spending month", listOf("No spending is recorded yet."), listOf(RECORDED))
         val lines = ArrayList<String>()

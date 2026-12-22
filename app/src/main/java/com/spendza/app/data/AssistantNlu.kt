@@ -404,7 +404,10 @@ object Nlu {
         val rawTokens = s.split(' ').filter { it.isNotEmpty() }
         val fixed = rawTokens.map { Lex.fix(it, custom + ALIAS_TO_CAT.keys) }
         val qTokens = fixed.map { Lex.singular(it) }.toSet()
-        val category = resolveCategory(qTokens, input.cats)
+        // Category names are matched before phrase rewriting, which turns "i" or "did i" into "personal" and would
+        // otherwise make "did I spend on pet care" look like Personal Care.
+        val nameWords = s2.split(' ').filter { it.isNotEmpty() }.map { Lex.singular(Lex.fix(it, custom + ALIAS_TO_CAT.keys)) }.toSet()
+        val category = resolveCategory(nameWords, input.cats)
 
         val concepts = LinkedHashSet<String>()
         var pronoun = false

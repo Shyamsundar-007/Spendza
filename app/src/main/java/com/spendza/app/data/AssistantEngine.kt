@@ -31,6 +31,10 @@ object AssistantEngine {
         AssistantIntent.INCOME_TOTAL, AssistantIntent.INCOME_COMPARE, AssistantIntent.COMPARE_MONTHS, AssistantIntent.SAVINGS_RECORDED,
         AssistantIntent.TX_BIGGEST, AssistantIntent.TX_COUNT, AssistantIntent.TX_RECENT, AssistantIntent.INCOME_AND_EXPENSE,
     )
+    private val COMPARISONS = setOf(
+        AssistantIntent.INCOME_COMPARE, AssistantIntent.CATEGORY_COMPARE, AssistantIntent.COMPARE_MONTHS, AssistantIntent.CATEGORY_INCREASE,
+    )
+    private val AGAINST_PREVIOUS = Regex("\\b(with|to|than|vs\\.?|versus|against|from)\\s+(the\\s+)?(last|previous)\\s+(week|month|year)\\b", RegexOption.IGNORE_CASE)
     private val AMOUNT_AWARE = setOf(
         AssistantIntent.LOAN_EXTRA, AssistantIntent.LOAN_LUMP, AssistantIntent.LOAN_CHANGE_EMI, AssistantIntent.AFFORD_NEW,
         AssistantIntent.WHATIF_REDUCE, AssistantIntent.WHATIF_INCOME,
@@ -66,7 +70,7 @@ object AssistantEngine {
             val parts = splitClauses(q)
             if (parts != null) {
                 val us = parts.map { Intents.classify(it, i) }
-                if (us.all { it.score >= 8.0 && it.intent != AssistantIntent.UNKNOWN } && us.map { it.intent }.distinct().size == us.size) return multi(us, ctx, state)
+                if (us.all { it.score >= Intents.ACCEPT && it.intent != AssistantIntent.UNKNOWN } && us.map { it.intent }.distinct().size == us.size) return multi(us, ctx, state)
             }
         }
         return answer(whole, ctx, state, null)
@@ -184,6 +188,16 @@ object AssistantEngine {
                 listOf("There is no category called \"${p.unknownTopic}\" in your records, so I did not guess.", "Your categories include: $names."),
                 followUps = listOf("How much did I spend this month?", "What is my biggest expense category?"),
             ) to state
+        }
+
+        // "... with last month" names the thing to compare against, so the period being asked about is the current one.
+        if (!fromContext && intent in COMPARISONS && period != null && period.to < i.todayDay && AGAINST_PREVIOUS.containsMatchIn(p.raw)) {
+            period = when (period.kind) {
+                PeriodKind.MONTH -> Periods.month(i.month, i.today)
+                PeriodKind.WEEK -> Periods.weekOf(i.today, i.today)
+                PeriodKind.YEAR -> Periods.year(i.today.year, i.today)
+                else -> period
+            }
         }
 
         val env = Env(ctx, p, period, cat, amount, loan, against, p.raw)
