@@ -490,4 +490,392 @@ internal object Handlers {
         val inc = inP.size - ex
         return r("Transaction count", listOf("You recorded ${inP.size} transaction${if (inP.size == 1) "" else "s"} ${at(p)}: $ex expense${if (ex == 1) "" else "s"} and $inc income entr${if (inc == 1) "y" else "ies"}."), listOf(RECORDED) + sampleNote(e), listOf("Show my recent expenses", "How much did I spend this month?"))
     }
+
+    // ------------------------------------------------------------ subscriptions
+
+    private fun activeSubs(e: E) = e.i.subs.filter { it.status == SubStatus.ACTIVE }
+    private fun monthly(s: SubscriptionEntity) = BillSchedule.monthlyEquivalent(s.amountMinor, s.freq)
+    private fun yearly(s: SubscriptionEntity) = BillSchedule.yearlyEquivalent(s.amountMinor, s.freq)
+    private fun per(f: BillFreq) = if (f == BillFreq.MONTHLY) "month" else "year"
+    private fun count(n: Int, word: String) = "$n $word" + if (n == 1) "" else "s"
+
+    private fun noSubs() = r("No active subscriptions", listOf("You have no active subscriptions recorded."), emptyList(), listOf("How much did I spend this month?"))
+
+    private const val SUBS_NOTE = "Only active subscriptions are counted. They are recurring expenses, not debt."
+
+    fun subsCost(e: E): AssistantReply {
+        val one = e.p.subscription
+        if (one != null) return r(one.name, listOf(
+            "${one.name} costs ${inr(one.amountMinor)} a ${per(one.freq)} (${inr(monthly(one))} a month, ${inr(yearly(one))} a year).",
+            if (one.status == SubStatus.ACTIVE) "Next due: ${dt(one.nextDueEpochDay)}." else "It is ${one.status.label.lowercase()}, so it is not counted in your totals.",
+        ), emptyList(), listOf("List my subscriptions"))
+        val subs = activeSubs(e)
+        if (subs.isEmpty()) return noSubs()
+        val lines = arrayListOf("Your ${count(subs.size, "active subscription")} cost about ${inr(ObligationMath.subscriptionMonthly(e.i.subs))} a month, ${inr(ObligationMath.subscriptionYearly(e.i.subs))} a year.")
+        e.period?.let { p ->
+            val paid = e.ctx.subPayments.filter { it.paidEpochDay in p.from..p.to }.sumOf { it.amountMinor }
+            lines.add("Payments you marked as paid ${at(p)}: ${inr(paid)}.")
+        }
+        return r("Subscription cost", lines, listOf(SUBS_NOTE, "Yearly plans are shown as one twelfth per month."), listOf("Which subscription costs the most?", "What is due next month?"))
+    }
+
+    fun subsList(e: E): AssistantReply {
+        val subs = activeSubs(e).sortedBy { it.nextDueEpochDay }
+        if (subs.isEmpty()) return noSubs()
+        val lines = subs.map { "${it.name}: ${inr(it.amountMinor)} a ${per(it.freq)}, next due ${dt(it.nextDueEpochDay)}" + if (it.nextDueEpochDay < e.today.toEpochDay()) " (overdue)" else "" }
+        val rest = e.i.subs.size - subs.size
+        return r("Your subscriptions", lines, listOf(SUBS_NOTE) + if (rest > 0) listOf("${count(rest, "paused or cancelled subscription")} not shown.") else emptyList(), listOf("How much do my subscriptions cost?"))
+    }
+
+    fun subsTop(e: E): AssistantReply {
+        val subs = activeSubs(e).sortedByDescending { yearly(it) }
+        if (subs.isEmpty()) return noSubs()
+        val t = subs[0]
+        val lines = arrayListOf("${t.name} costs the most: ${inr(yearly(t))} a year (${inr(monthly(t))} a month).")
+        subs.drop(1).take(2).forEach { lines.add("${it.name}: ${inr(yearly(it))} a year") }
+        return r("Costliest subscription", lines, listOf(SUBS_NOTE), listOf("How much do my subscriptions cost?"))
+    }
+
+    fun subsAnnual(e: E): AssistantReply {
+        val subs = activeSubs(e).sortedByDescending { yearly(it) }
+        if (subs.isEmpty()) return noSubs()
+        val lines = arrayListOf("Your subscriptions come to ${inr(ObligationMath.subscriptionYearly(e.i.subs))} a year.")
+        subs.take(6).forEach { lines.add("${it.name}: ${inr(yearly(it))} a year") }
+        return r("Yearly subscription cost", lines, listOf(SUBS_NOTE, "Assumes the current prices stay the same."), listOf("Which subscription costs the most?"))
+    }
+
+    fun dueNextMonth(e: E): AssistantReply {
+        val ym = e.i.month.plusMonths(1)
+        val (from, to) = Stats.monthBounds(ym)
+        val lines = ArrayList<String>()
+        var subTotal = 0L
+        activeSubs(e).forEach { s ->
+            BillSchedule.between(s.anchorEpochDay, s.freq, max(from, s.nextDueEpochDay), to).forEach { d ->
+                subTotal += s.amountMinor
+                lines.add("${s.name}: ${inr(s.amountMinor)} on ${dt(d)}")
+            }
+        }
+        var emiTotal = 0L
+        e.activeLoans.forEach { l ->
+            BillSchedule.between(l.anchorEpochDay, l.freq, max(from, l.nextDueEpochDay), to).forEach { d ->
+                val a = min(l.emiMinor, l.outstandingMinor)
+                emiTotal += a
+                lines.add("${l.name} EMI: ${inr(a)} on ${dt(d)}")
+            }
+        }
+        val name = Periods.monthName(ym, e.i.month)
+        if (lines.isEmpty()) return r("Due in $name", listOf("Nothing from your subscriptions or EMIs is due in $name."), emptyList(), listOf("List my subscriptions"))
+        lines.add(0, "${inr(subTotal + emiTotal)} is due in $name: subscriptions ${inr(subTotal)}, EMIs ${inr(emiTotal)}.")
+        return r("Due in $name", lines, listOf("Based on the saved billing dates and amounts. Anything overdue now is not included."), listOf("How much do my subscriptions cost?"))
+    }
+
+    // ------------------------------------------------------------ loans
+
+    private fun chosenLoans(e: E): List<LoanEntity> {
+        val one = e.loan?.let { l -> e.activeLoans.firstOrNull { it.id == l.id } }
+        return if (one != null) listOf(one) else e.activeLoans
+    }
+
+    private fun only(e: E, l: List<LoanEntity>) = e.ctx.copy(input = e.i.copy(loans = l))
+
+    fun loanCount(e: E): AssistantReply {
+        val l = e.activeLoans
+        if (l.isEmpty()) return Assistant.noLoans()
+        return r("Your loans", listOf("You have ${count(l.size, "active loan")}: ${l.joinToString(", ") { it.name }}."), emptyList(), listOf("How much debt do I have?", "How much EMI do I pay monthly?"))
+    }
+
+    fun emiMonthly(e: E): AssistantReply {
+        val l = chosenLoans(e)
+        if (l.isEmpty()) return Assistant.noLoans()
+        val total = ObligationMath.loanMonthly(l)
+        val lines = arrayListOf(if (l.size == 1) "Your ${l[0].name} EMI is ${inr(l[0].emiMinor)} a ${per(l[0].freq)}." else "Your EMIs come to ${inr(total)} a month.")
+        if (l.size > 1) l.forEach { lines.add("${it.name}: ${inr(it.emiMinor)} a ${per(it.freq)}, next due ${dt(it.nextDueEpochDay)}") }
+        else lines.add("Next due ${dt(l[0].nextDueEpochDay)}.")
+        return r("Your EMIs", lines, listOf("Yearly EMIs are shown as one twelfth per month."), listOf("How long until I am debt-free?", "How much of my income goes towards EMIs?"))
+    }
+
+    fun remainingPayments(e: E): AssistantReply {
+        val l = chosenLoans(e)
+        if (l.isEmpty()) return Assistant.noLoans()
+        val plan = DebtPlanner.plan(l.map { it.toInput() }, e.i.todayDay)
+        val lines = plan.outcomes.map {
+            if (it.finished) "${it.name}: about ${count(it.periods, "EMI")} left, the last around ${dt(it.completionEpochDay!!)}"
+            else "${it.name}: the EMI does not cover the interest, so the number of payments cannot be given"
+        }
+        return r("Payments remaining", lines, Assistant.BASE_ASSUMPTIONS + if (plan.approximate) listOf("Loans without a rate are treated as interest free (approximate).") else emptyList(), listOf("How long until I am debt-free?"))
+    }
+
+    fun loanPriority(e: E): AssistantReply {
+        val all = e.activeLoans
+        if (all.isEmpty()) return Assistant.noLoans()
+        val l = all.filter { it.freq == BillFreq.MONTHLY }
+        if (l.isEmpty()) return r("Which loan first", listOf("Extra payments can only be modelled for monthly EMIs, and your loans are billed yearly."))
+        if (l.size == 1) return r("Which loan first", listOf("${l[0].name} is your only monthly loan, so any extra payment goes to it."), emptyList(), listOf("What if I pay \u20B92,000 extra every month?"))
+        val high = l.sortedWith(compareByDescending<LoanEntity> { it.annualPct ?: -1.0 }.thenBy { it.outstandingMinor }).first()
+        val small = l.minByOrNull { it.outstandingMinor }!!
+        val extra = e.amount ?: e.snap.capacityMinor?.takeIf { it > 0 } ?: 100_000L
+        val inputs = all.map { it.toInput() }
+        val av = DebtPlanner.plan(inputs, e.i.todayDay, extra, Strategy.AVALANCHE)
+        val sn = DebtPlanner.plan(inputs, e.i.todayDay, extra, Strategy.SNOWBALL)
+        val rate = high.annualPct?.let { "$it% a year" } ?: "no saved rate"
+        val lines = arrayListOf("Put extra money on ${high.name} first: it has the highest interest ($rate).")
+        if (av.allFinished && sn.allFinished) {
+            lines.add("With ${inr(extra)} extra a month, highest-interest-first costs ${inr(av.totalInterestMinor)} in interest and finishes ${dt(av.debtFreeEpochDay!!)}.")
+            lines.add("Smallest-balance-first (${small.name} first) costs ${inr(sn.totalInterestMinor)} and finishes ${dt(sn.debtFreeEpochDay!!)}.")
+        } else lines.add("At ${inr(extra)} extra a month not every loan clears, so the two orders cannot be compared on total interest.")
+        val notes = Assistant.BASE_ASSUMPTIONS + listOf("Check each lender's prepayment charges; they are not included.") +
+            if (av.approximate) listOf("Loans without a rate are treated as interest free, which can change the order.") else emptyList()
+        return r("Which loan first", lines, notes, listOf("How much interest will I pay?", "How long until I am debt-free?"))
+    }
+
+    fun loanExtra(e: E): AssistantReply {
+        if (e.activeLoans.isEmpty()) return Assistant.noLoans()
+        val a = e.amount ?: return Assistant.faster(e.ctx)
+        return Assistant.extraPayment(a, "", e.ctx)
+    }
+
+    fun loanLump(e: E): AssistantReply {
+        if (e.activeLoans.isEmpty()) return Assistant.noLoans()
+        val a = e.amount ?: return r("How much would you pay?", listOf("Tell me the one-time amount, for example: \"What if I pay \u20B950,000 at once?\""))
+        return Assistant.lumpSum(a, only(e, chosenLoans(e)))
+    }
+
+    fun changeEmi(e: E): AssistantReply {
+        val l = chosenLoans(e)
+        if (l.isEmpty()) return Assistant.noLoans()
+        val a = e.amount ?: return r("What EMI?", listOf("Tell me the new EMI amount, for example: \"What if my EMI is \u20B915,000?\""))
+        if (l.size > 1) return r("Which loan?", listOf("You have ${l.size} loans. Name the one you mean, for example: \"What if my ${l[0].name} EMI is ${inr(a)}?\""), emptyList(), l.take(3).map { "What if my ${it.name} EMI is ${inr(a)}?" })
+        return Assistant.changeEmi(a, only(e, l))
+    }
+
+    fun affordNew(e: E): AssistantReply {
+        val s = e.snap
+        val a = e.amount ?: return r("How much would it cost a month?", listOf("Tell me the monthly payment, for example: \"Can I afford a \u20B95,000 EMI?\""))
+        val income = s.incomeMinor ?: return Assistant.incomeMissing("whether you can afford it")
+        val spare = s.capacityMinor!!
+        val emiPct = pct(s.emiMinor + a, income)
+        val lines = arrayListOf(
+            if (a <= spare) "It fits: ${inr(a)} a month is within the ${inr(spare)} you have spare after usual costs and a 10% emergency buffer."
+            else "It does not fit: ${inr(a)} a month is ${inr(a - spare)} more than the ${inr(spare)} you have spare after usual costs and a 10% emergency buffer.",
+            "Your EMIs would take $emiPct% of your income" + if (emiPct > 40) ", above the commonly suggested ceiling of 40%." else ".",
+        )
+        return r("Can you afford it?", lines, listOf("The amount is treated as a new monthly payment.", "An estimate from your recorded income and spending, not a lending decision.") + sampleNote(e), listOf("How much money is left after expenses and EMIs?"))
+    }
+
+    fun loanQuote(e: E): AssistantReply {
+        val principal = e.p.amounts.maxOrNull()
+        val rate = e.p.rate
+        val months = e.p.horizonMonths
+        if (principal == null || principal <= 0 || rate == null || months == null || months <= 0 || months > 600)
+            return r("I need three details", listOf("To work out an EMI I need the amount, the yearly interest rate and the length, for example: \"EMI for 5 lakh at 10% for 3 years\"."))
+        val emi = LoanMath.emi(principal, rate, months)
+        val sim = LoanMath.simulate(principal, principal, InterestType.REDUCING, rate, BillFreq.MONTHLY, emi)
+        return r("EMI estimate", listOf(
+            "The EMI for ${inr(principal)} at $rate% over ${Assistant.durationText(months)} is about ${inr(emi)} a month.",
+            "Total repaid: ${inr(sim.totalPaidMinor)}, of which interest is ${inr(sim.totalInterestMinor)}.",
+        ), listOf("Reducing-balance interest with monthly payments. Lender fees and rounding rules are not included."), listOf("Can I afford a ${inr(emi)} EMI?"))
+    }
+
+    // ------------------------------------------------------------ financial health
+
+    private data class Finding(val severity: Int, val problem: String, val action: String)
+
+    private fun overdue(e: E): List<String> =
+        activeSubs(e).filter { it.nextDueEpochDay < e.today.toEpochDay() }.map { it.name } +
+            e.activeLoans.filter { it.nextDueEpochDay < e.today.toEpochDay() }.map { "${it.name} EMI" }
+
+    private fun findings(e: E): List<Finding> {
+        val out = ArrayList<Finding>()
+        val s = e.snap
+        val income = s.incomeMinor
+        if (income == null) out.add(Finding(25, "No income is recorded, so affordability cannot be checked.", "Record your salary or other income."))
+        else {
+            val left = s.leftMinor!!
+            if (left < 0) out.add(Finding(100, "Usual spending, subscriptions and EMIs exceed your income by about ${inr(-left)} a month.", "Close that ${inr(-left)} gap first, starting with flexible spending."))
+            else if (left < s.bufferMinor!!) out.add(Finding(55, "Only about ${inr(left)} a month is left, less than 10% of your income.", "Aim to free at least ${inr(s.bufferMinor!! - left)} more a month."))
+            val share = pct(s.emiMinor, income)
+            if (share > 40) out.add(Finding(75, "EMIs take $share% of your income.", "Avoid new loans until EMIs are below about 40% of income."))
+            val subShare = pct(s.subsMinor, income)
+            if (subShare > 10) out.add(Finding(35, "Subscriptions take $subShare% of your income.", "Review your subscriptions and cancel any you do not use."))
+        }
+        if (e.activeLoans.isNotEmpty() && !DebtPlanner.plan(e.activeLoans.map { it.toInput() }, e.i.todayDay).allFinished)
+            out.add(Finding(95, "At least one EMI does not cover its interest, so that loan will never clear.", "Ask your lender about raising that EMI."))
+        val late = overdue(e)
+        if (late.isNotEmpty()) out.add(Finding(90, "Overdue: ${late.joinToString(", ")}.", "Pay these, or mark them paid if you already have."))
+        val d = Intelligence.dailyLimit(e.i)
+        if (d.hasBudget && d.overBudget) out.add(Finding(80, "You are ${inr(d.spentMinor - d.budgetMinor)} over this month's budget.", "Hold back on non-essential spending for the rest of the month."))
+        if (!d.hasBudget) out.add(Finding(20, "No monthly budget is set.", "Set a budget in the Budgets tab."))
+        val over = Intelligence.categoryAlerts(e.i).filter { it.level == BudgetLevel.EXCEEDED }
+        if (over.isNotEmpty()) out.add(Finding(60, "Over category budget: ${over.joinToString(", ") { it.name }}.", "Slow down spending in ${over[0].name}."))
+        val to = e.today.toEpochDay()
+        if ((s.leftMinor ?: 0L) > 0 && recordedSavings(e, to - 90, to) == 0L)
+            out.add(Finding(30, "No savings or investments are recorded in the last 90 days.", "Set aside part of what is left over and record it under a Savings category."))
+        return out.sortedByDescending { it.severity }
+    }
+
+    private const val HEALTH_NOTE = "These are simple budgeting checks on your own records, not professional advice."
+
+    private fun noRecords(e: E) = e.i.txs.isEmpty() && e.i.loans.isEmpty() && e.i.subs.isEmpty()
+    private fun nothingYet() = r("Not enough data yet", listOf("Nothing is recorded yet, so I cannot judge your finances. Add your income and a few expenses first."))
+
+    fun healthScore(e: E): AssistantReply {
+        if (noRecords(e)) return nothingYet()
+        val h = Intelligence.healthScore(e.i)
+        val lines = ArrayList<String>()
+        if (h.enoughData) {
+            lines.add("Your Spendza health score is ${h.score} out of 100 (${h.band}).")
+            h.components.filter { it.score != null }.forEach { lines.add("${it.name}: ${it.score}/100. ${it.explanation}") }
+        } else {
+            lines.add("I cannot give a score yet. ${h.summary}")
+        }
+        findings(e).firstOrNull { it.severity >= 50 }?.let { lines.add("Most urgent: ${it.problem}") }
+        return r("Financial health", lines, listOf(HEALTH_NOTE) + sampleNote(e), listOf("How can I improve my finances?", "What is my biggest money problem?"))
+    }
+
+    fun tooMuch(e: E): AssistantReply {
+        if (noRecords(e)) return nothingYet()
+        val s = e.snap
+        val income = s.incomeMinor
+        val out = s.spendMinor + s.subsMinor + s.emiMinor
+        val lines = ArrayList<String>()
+        if (income == null) lines.add("I cannot tell without your income. Record it and ask again.")
+        else if (out > income) lines.add("Yes: usual spending and commitments are ${inr(out)} a month against income of ${inr(income)}.")
+        else if (out > income - s.bufferMinor!!) lines.add("It is tight: you use ${pct(out, income)}% of your income, leaving less than a 10% buffer.")
+        else lines.add("Not by this measure: usual spending and commitments use ${pct(out, income)}% of your income.")
+        val d = Intelligence.dailyLimit(e.i)
+        if (d.hasBudget) lines.add(if (d.overBudget) "This month you are over budget by ${inr(d.spentMinor - d.budgetMinor)}." else "This month you have used ${pct(d.spentMinor, d.budgetMinor)}% of your budget.")
+        return r("Are you spending too much?", lines, listOf("Usual figures come from recent full months.", HEALTH_NOTE) + sampleNote(e), listOf("Which category can I reduce?", "Where does my money go?"))
+    }
+
+    fun improve(e: E): AssistantReply {
+        if (noRecords(e)) return nothingYet()
+        val f = findings(e).take(3)
+        val lines = if (f.isEmpty()) listOf("No clear problem shows in your records. Keep recording, and keep a little aside each month.") else f.mapIndexed { n, x -> "${n + 1}. ${x.action} (${x.problem})" }
+        return r("How to improve", lines, listOf(HEALTH_NOTE) + sampleNote(e), listOf("Which category can I reduce?", "How healthy are my finances?"))
+    }
+
+    fun problem(e: E): AssistantReply {
+        if (noRecords(e)) return nothingYet()
+        val f = findings(e).firstOrNull() ?: return r("Biggest money problem", listOf("No clear problem shows in your records."), listOf(HEALTH_NOTE))
+        return r("Biggest money problem", listOf(f.problem, "What to do: ${f.action}"), listOf(HEALTH_NOTE) + sampleNote(e), listOf("How can I improve my finances?"))
+    }
+
+    fun summary(e: E): AssistantReply {
+        if (noRecords(e)) return nothingYet()
+        val p = e.per
+        val inc = Facts.sum(Facts.incomes(e.i, p.from, p.to))
+        val exp = Facts.sum(Facts.expenses(e.i, p.from, p.to))
+        val lines = arrayListOf("Income ${at(p)}: ${inr(inc)}", "Spending ${at(p)}: ${inr(exp)}")
+        if (p.label == "this month") Facts.overallBudget(e.i)?.let { lines.add("Budget used: ${pct(exp, it)}% of ${inr(it)}") }
+        if (activeSubs(e).isNotEmpty()) lines.add("Subscriptions: ${inr(ObligationMath.subscriptionMonthly(e.i.subs))} a month")
+        if (e.activeLoans.isNotEmpty()) lines.add("EMIs: ${inr(ObligationMath.loanMonthly(e.i.loans))} a month, debt ${inr(ObligationMath.totalOutstanding(e.i.loans))}")
+        findings(e).firstOrNull()?.let { lines.add("To watch: ${it.problem}") }
+        return r("Your money summary", lines, listOf(RECORDED) + sampleNote(e), listOf("How healthy are my finances?", "Where does my money go?"))
+    }
+
+    // ------------------------------------------------------------ forecasts and comparisons
+
+    /** This month's expected spending. Recorded obligations and unpaid dues are added as they are; only other spending is paced. */
+    private data class Projection(val total: Long, val spent: Long, val unpaid: Long, val paced: Boolean)
+
+    private fun project(e: E): Projection {
+        val (a, b) = Stats.monthBounds(e.i.month)
+        val today = e.today.toEpochDay()
+        val soFar = Facts.expenses(e.i, a, today)
+        val variable = soFar.filter { !Facts.isObligation(it, e.linked) }
+        val spent = Facts.sum(soFar)
+        val later = Facts.sum(Facts.expenses(e.i, today + 1, b))
+        val due = ObligationMath.unpaidInMonth(e.i.subs, e.i.loans, e.i.month).total
+        val elapsed = e.today.dayOfMonth
+        val paced = elapsed >= 3 && variable.size >= 3
+        val varTotal = Facts.sum(variable)
+        val rest = if (paced) varTotal * (e.i.month.lengthOfMonth() - elapsed) / elapsed else 0L
+        return Projection(spent + rest + later + due, spent, due, paced)
+    }
+
+    private const val PACE_NOTE = "An estimate: everyday spending is assumed to continue at the pace so far. EMIs and subscriptions are added from their due dates, not paced."
+
+    private fun tooEarly(x: Projection) = r("Too early to forecast", listOf(
+        "A forecast needs at least 3 days and 3 everyday expenses this month.",
+        "Known so far: ${inr(x.spent)} spent and ${inr(x.unpaid)} still due from EMIs and subscriptions.",
+    ), emptyList(), listOf("How much did I spend this month?"))
+
+    fun forecastSpend(e: E): AssistantReply {
+        val x = project(e)
+        if (!x.paced) return tooEarly(x)
+        val lines = arrayListOf("You are likely to spend about ${inr(x.total)} this month.", "Spent so far: ${inr(x.spent)}.")
+        if (x.unpaid > 0) lines.add("Still due from EMIs and subscriptions: ${inr(x.unpaid)}.")
+        return r("Spending forecast", lines, listOf(PACE_NOTE) + sampleNote(e), listOf("Will I exceed my budget?", "How much will I have left?"))
+    }
+
+    fun forecastLeft(e: E): AssistantReply {
+        val x = project(e)
+        val income = Intelligence.monthlyIncome(e.i) ?: return Assistant.incomeMissing("how much you will have left")
+        if (!x.paced) return tooEarly(x)
+        val left = income - x.total
+        return r("Month-end forecast", listOf(
+            if (left >= 0) "You are likely to have about ${inr(left)} left at the end of this month." else "You are likely to be short by about ${inr(-left)} this month.",
+            "Expected income ${inr(income)}, expected spending ${inr(x.total)}.",
+        ), listOf(PACE_NOTE, "Expected income is the higher of this month's income and your recent average. It is not your bank balance.") + sampleNote(e), listOf("How can I improve my finances?"))
+    }
+
+    fun forecastBudget(e: E): AssistantReply {
+        val budget = Facts.overallBudget(e.i) ?: return r("No budget set", listOf("You have not set a budget, so there is nothing to exceed."), emptyList(), listOf("How much will I spend this month?"))
+        val x = project(e)
+        if (x.spent > budget) return r("Budget forecast", listOf("You have already exceeded it: ${inr(x.spent)} spent of ${inr(budget)}."), sampleNote(e), listOf("How can I improve my finances?"))
+        if (!x.paced) return tooEarly(x)
+        val diff = x.total - budget
+        return r("Budget forecast", listOf(
+            if (diff > 0) "Likely yes: you are heading for about ${inr(x.total)}, ${inr(diff)} over your ${inr(budget)} budget."
+            else "Likely not: you are heading for about ${inr(x.total)}, ${inr(-diff)} under your ${inr(budget)} budget.",
+            "Spent so far: ${inr(x.spent)}.",
+        ), listOf(PACE_NOTE) + sampleNote(e), listOf("How much can I spend daily?"))
+    }
+
+    fun compareMonths(e: E): AssistantReply {
+        val p = e.per
+        val w = win(e, p) ?: return noEarlier("spending")
+        val cur = Facts.sum(Facts.expenses(e.i, w.from, w.to))
+        val prev = Facts.sum(Facts.expenses(e.i, w.pFrom, w.pTo))
+        if (cur == 0L && prev == 0L) return r("Comparison", listOf("No spending is recorded ${at(p)} or ${w.prevLabel}."), listOf(RECORDED))
+        val lines = ArrayList(compareLines("Spending", cur, prev, p, w))
+        val inc = Facts.sum(Facts.incomes(e.i, w.from, w.to))
+        val pInc = Facts.sum(Facts.incomes(e.i, w.pFrom, w.pTo))
+        if (inc > 0 || pInc > 0) lines.add("Income: ${inr(inc)} against ${inr(pInc)}.")
+        categoryChanges(e, p, w).filter { it.second != it.third }.sortedByDescending { abs(it.second - it.third) }.take(2)
+            .forEach { lines.add("${e.name(it.first)}: ${change(it.second, it.third)}") }
+        return r("Comparison", lines, likeNote(w) + listOf(RECORDED) + sampleNote(e), listOf("Which category increased the most?", "Where does my money go?"))
+    }
+
+    fun whatIfIncome(e: E): AssistantReply {
+        val base = Intelligence.monthlyIncome(e.i) ?: return Assistant.incomeMissing("what a change in income would do")
+        val raw = e.raw.lowercase()
+        val down = Regex("\\b(decreas\\w*|drops?|reduc\\w*|falls?|cut|less|lower|down|loses?|lost)\\b").containsMatchIn(raw)
+        val sign = if (down) -1 else 1
+        val a = e.amount
+        val rate = e.p.rate
+        val target: Long = when {
+            rate != null -> base + sign * Math.round(base * rate / 100.0)
+            a == null -> base + sign * (base / 10)
+            Regex("\\b(by|extra|more|additional|another|less)\\b").containsMatchIn(raw) -> base + sign * a
+            Regex("\\b(to|is|becomes?|was)\\b").containsMatchIn(raw) || a >= base -> a
+            else -> base + sign * a
+        }.coerceAtLeast(0L)
+        val now = e.snap
+        val s = Assistant.snapshot(e.i, incomeOverride = target, linked = e.linked)
+        val left = s.leftMinor!!
+        val lines = arrayListOf(
+            "With income of ${inr(target)} a month (now ${inr(base)}), you would have about ${inr(left)} left after usual costs, compared with ${inr(now.leftMinor!!)} today.",
+            "After a 10% emergency buffer, ${inr(s.capacityMinor!!)} would be free.",
+        )
+        if (a == null && rate == null) lines.add("You gave no amount, so I used 10%.")
+        return r("If your income changes", lines, listOf("Assumes your spending, subscriptions and EMIs stay as they are.") + sampleNote(e), listOf("How much can I save?"))
+    }
+
+    fun help() = r("What I can answer", listOf(
+        "Income, spending and categories, including your own.", "Savings, budgets and daily limits.", "Transactions and subscriptions.",
+        "Loans, EMIs and debt-free dates.", "Financial health, comparisons and forecasts.",
+    ), listOf("I work offline with fixed rules. I am not an AI."), listOf("How much did I spend this month?", "How healthy are my finances?"))
+
+    fun greeting() = r("Hello", listOf("Ask me about your spending, income, budget, subscriptions or loans."), emptyList(), listOf("How much did I spend this month?", "How much money is left after expenses and EMIs?"))
 }
