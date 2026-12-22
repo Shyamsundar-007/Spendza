@@ -178,7 +178,7 @@ class AssistantTest {
         val ctx = base(loans = listOf(loan("Home loan", 1_000_000, 20_000, 1200)), subs = listOf(sub("Netflix", 500)))
         for (q in Assistant.suggestions) {
             val r = Assistant.reply(q, ctx)
-            assertNotEquals("unanswered: $q", "I can help with debt and EMIs", r.title)
+            assertNotEquals("unanswered: $q", Assistant.UNKNOWN_TITLE, r.title)
             assertTrue(r.lines.isNotEmpty())
         }
     }
