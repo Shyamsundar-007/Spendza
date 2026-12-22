@@ -104,11 +104,11 @@ object Lex {
     private fun words(concept: String, list: String) = list.split(' ').filter { it.isNotEmpty() }.map { it to concept }
 
     val WORDS: Map<String, String> = listOf(
-        words("spend", "spnd spnt spndng spend spent spending expense expenses expenditure expenditures outgoing outgoings outflow outflows burn expend splurge splurged exp exps"),
-        words("over spend", "overspend overspent overspending overspends"),
+        words("spend", "buy buying bought spnd spnt spndng spend spent spending expense expenses expenditure expenditures outgoing outgoings outflow outflows burn expend splurge splurged exp exps"),
+        words("over spend toomuch", "overspend overspent overspending overspends"),
         words("income", "earn earned earning earnings earns income incomes salary salaries wage wages paycheck paycheque revenue received receive receipts inflow inflows credited stipend inc"),
         words("save", "save saving savings saves saver"),
-        words("savedpast", "saved"),
+        words("savedpast", "saved invest invested investments"),
         words("left", "left remain remains remaining remainder leftover leftovers spare surplus unspent disposable"),
         words("afterw", "after post net"),
         words("loan", "loan loans debt debts borrow borrowed borrowing owe owed owing liability liabilities mortgage lender lenders"),
@@ -126,7 +126,7 @@ object Lex {
         words("more increase", "increase increased increases raise raised hike hikes"),
         words("less", "less lower decrease decreased drop dropped decline fewer down smaller"),
         words("reduce", "reduce reduced reducing cut cutting trim curb lessen minimise minimize"),
-        words("extra", "extra additional topup"),
+        words("extra", "extra additional topup add adding"),
         words("extra prepay", "prepay prepayment prepaying"),
         words("afford", "afford affordable"),
         words("should", "should ought"),
@@ -135,7 +135,7 @@ object Lex {
         words("when", "when"),
         words("where", "where"),
         words("go", "go goes going gone went"),
-        words("over", "exceed exceeded exceeding exceeds beyond crossed overshoot overshot over"),
+        words("over", "exceed exceeded exceeding exceeds beyond cross crosses crossed overshoot overshot over"),
         words("within", "within under inside below"),
         words("enough", "enough sufficient adequate adequately"),
         words("interest", "interest interests"),
@@ -158,7 +158,7 @@ object Lex {
         words("monthly", "monthly"),
         words("annual", "annual annually yearly"),
         words("monthw", "month months mnth mnths mth mths"),
-        words("faster", "faster quicker sooner speed shorten earlier"),
+        words("faster", "faster quicker sooner speed shorten earlier early"),
         words("committed", "committed commitments commitment obligations obligation"),
         words("payoff", "payoff settle"),
         words("lump", "lump lumpsum"),
@@ -167,6 +167,8 @@ object Lex {
         words("howmany", "count counts"),
         words("greet", "hi hello hey hii namaste"),
         words("help", "help"),
+        words("strategy", "avalanche snowball"),
+        words("category breakdownw", "breakdown"),
         words("personal", "my me mine i we our myself am"),
         words("year", "yr yrs"),
     ).flatten().toMap()
@@ -195,10 +197,14 @@ object Lex {
         "financial health" to "healthq", "money health" to "healthq", "health score" to "healthq", "financial condition" to "healthq",
         "financial position" to "healthq", "financial situation" to "healthq", "financial shape" to "healthq", "how am i doing" to "healthq",
         "in good shape" to "healthq", "financially healthy" to "healthq", "financially fit" to "healthq",
-        "most expensive" to "big", "costs the most" to "big spend", "cost the most" to "big spend", "spend the most" to "big spend", "spent the most" to "big spend",
+        "most expensive" to "big spend", "costs the most" to "big spend", "cost the most" to "big spend", "spend the most" to "big spend", "spent the most" to "big spend",
         "the most" to "big", "the highest" to "big", "the largest" to "big", "the biggest" to "big",
         "another emi" to "newemi", "new emi" to "newemi", "another loan" to "newemi", "new loan" to "newemi", "take another" to "newemi", "take a loan" to "newemi",
-        "what can you do" to "help", "can you do" to "help",
+        "what can you do" to "help", "what can i ask" to "help",
+        "good morning" to "greet", "good afternoon" to "greet", "good evening" to "greet",
+        "rate my finances" to "healthq", "rate my finance" to "healthq", "rate my money" to "healthq",
+        "savings rate" to "savingsrate", "saving rate" to "savingsrate", "too high" to "toomuch",
+        "going to" to "forecast", "on track" to "forecast within", "if my" to "whatif", "can you do" to "help",
         "am i" to "personal", "do i" to "personal", "did i" to "personal did", "have i" to "personal did",
     ).sortedByDescending { it.first.length }.map { Regex("\\b" + Regex.escape(it.first) + "\\b") to it.second }
 
@@ -287,6 +293,7 @@ object Nlu {
     private val MONTH_RE = Regex("\\b(?:(in|of|for|during|from|on)\\s+)?($MONTH_ALT)\\b(?:\\s+(\\d{4}))?")
     private val LAST_N = Regex("\\b(?:last|past|previous)\\s+($NUMPAT)\\s+(days?|weeks?|months?)\\b")
     private val HORIZON = Regex("\\b(?:in|over|after|within|for|next)\\s+(?:the\\s+next\\s+)?($NUMPAT)\\s*(years?|yrs?|months?|mos?)\\b")
+    private val A_YEAR = Regex("\\b(?:(?:in|within|over) (?:a|one) year|by next year|next year)\\b")
     private val TOPIC = Regex("\\b(?:on|for|towards|into)\\s+(?:(?:my|the|a|an|this|that|each|every|any|all)\\s+)*([a-z]+)")
     private val STOP = setOf("it", "me", "them", "that", "this", "month", "week", "year", "day", "days", "time", "now", "myself", "us", "you", "everything", "anything", "something", "a", "an", "the", "my", "today")
 
@@ -336,6 +343,7 @@ object Nlu {
     }
 
     fun extractHorizon(s: String): Pair<Int?, String> {
+        if ("sav" in s) A_YEAR.find(s)?.let { y -> return 12 to (s.substring(0, y.range.first) + " " + s.substring(y.range.last + 1)).replace(Regex("\\s+"), " ").trim() }
         val m = HORIZON.find(s) ?: return null to s
         val n = num(m.groupValues[1]) ?: return null to s
         val months = if (m.groupValues[2].startsWith("y")) n * 12 else n
@@ -464,7 +472,14 @@ object Intents {
         r(AssistantIntent.EXPENSE_UNUSUAL, 8.0, "unusual"),
         r(AssistantIntent.EXPENSE_AVG, 9.0, "avg", "spend"),
         r(AssistantIntent.EXPENSE_HIGHEST_MONTH, 10.0, "big", "spend", "monthw"),
-        r(AssistantIntent.TX_BIGGEST, 9.0, "big", "spend|txn", none = "monthw|category|subs|loan|emi"),
+        r(AssistantIntent.TX_BIGGEST, 9.0, "big", "spend|txn", none = "monthw|category|subs|loan|emi|more"),
+        r(AssistantIntent.CATEGORY_INCREASE, 10.0, "more", "big", "spend|category", none = "monthw|emi|loan|income|catpresent"),
+        r(AssistantIntent.CATEGORY_TOP, 10.0, "where", "big", "spend", none = "monthw"),
+        r(AssistantIntent.EXPENSE_WHERE, 9.5, "category", "spend|show", none = "big|more|less|reduce|budget|compare|catpresent"),
+        r(AssistantIntent.EXPENSE_WHERE, 9.6, "breakdownw"),
+        r(AssistantIntent.CATEGORY_REDUCE, 9.4, "spend", "less", "should|can", none = "whatif|compare|loan|emi"),
+        r(AssistantIntent.WHATIF_REDUCE, 11.0, "whatif", "spend", "less", none = "income|emi|loan|unusual"),
+        r(AssistantIntent.INCOME_AND_EXPENSE, 11.0, "income", "spend", none = "emi|loan|whatif|left|save|amount2|unusual|forecast|catpresent|subs|budget"),
 
         r(AssistantIntent.CATEGORY_SPEND, 9.0, "catpresent", "spend|cost|pay|howmuch|txn|show"),
         r(AssistantIntent.CATEGORY_TOP, 10.0, "big", "category"),
@@ -480,11 +495,14 @@ object Intents {
         r(AssistantIntent.CAN_SAVE, 7.5, "save", none = "did|savedpast|keepaside|enough|horizon|extra|lump|should|payoff|loan|emi|pay|repay"),
         r(AssistantIntent.CAN_SAVE, 9.0, "save", "howmuch|can", none = "did|savedpast|keepaside|enough|horizon|extra|lump|should|payoff|loan|emi|pay|repay"),
         r(AssistantIntent.SAVINGS_RECORDED, 10.0, "save", "did|savedpast"),
-        r(AssistantIntent.SAVINGS_RECORDED, 10.0, "savedpast"),
+        r(AssistantIntent.SAVINGS_RECORDED, 10.0, "savedpast", none = "should"),
+        r(AssistantIntent.SAVINGS_RECORDED, 8.0, "save", "periodpresent", none = "can|howmuch|forecast|enough|keepaside|horizon"),
+        r(AssistantIntent.SAVINGS_ENOUGH, 10.0, "savingsrate"),
         r(AssistantIntent.SAVINGS_ENOUGH, 10.0, "save", "enough"),
         r(AssistantIntent.KEEP_ASIDE, 10.0, "keepaside"),
         r(AssistantIntent.KEEP_ASIDE, 10.0, "save", "should", none = "extra|loan|emi|pay"),
         r(AssistantIntent.SAVE_FUTURE, 11.0, "save", "horizon", none = "extra|loan|emi|pay"),
+        r(AssistantIntent.FORECAST_LEFT, 10.6, "monthend", "save|left", none = "did|savedpast"),
         r(AssistantIntent.MONEY_LEFT, 7.2, "left", none = "loan|howmany"),
         r(AssistantIntent.MONEY_LEFT, 11.0, "left", "afterw"),
         r(AssistantIntent.MONEY_BALANCE, 9.0, "balance", none = "loan|outstanding|emi"),
@@ -494,10 +512,11 @@ object Intents {
         r(AssistantIntent.BUDGET_STATUS, 8.4, "over", "spend", none = "toomuch"),
         r(AssistantIntent.BUDGET_REMAINING, 10.0, "budget", "left"),
         r(AssistantIntent.BUDGET_CATEGORY_EXCEEDED, 11.0, "budget", "over", "category|which"),
+        r(AssistantIntent.BUDGET_CATEGORY_EXCEEDED, 10.0, "budget", "category", none = "left|daily|forecast"),
         r(AssistantIntent.DAILY_LIMIT, 10.0, "daily", "spend|limit|howmuch|can|budget", none = "avg"),
         r(AssistantIntent.DAILY_LIMIT, 9.8, "limit", "spend|howmuch|daily"),
 
-        r(AssistantIntent.TX_LAST, 10.0, "recent", "spend|txn", none = "txnpl"),
+        r(AssistantIntent.TX_LAST, 10.0, "recent", "spend|txn", none = "txnpl|compare|more|less|monthw"),
         r(AssistantIntent.TX_RECENT, 10.2, "recent|show", "spend|txn", "txnpl", none = "total|howmuch|howmany|catpresent|periodpresent"),
         r(AssistantIntent.TX_LIST_PERIOD, 9.0, "what", "spend", "did", "periodpresent", none = "howmuch|total|howmany|catpresent"),
         r(AssistantIntent.TX_LIST_PERIOD, 8.8, "show", "spend|txn", "periodpresent", none = "howmuch|total|howmany|catpresent"),
@@ -517,23 +536,30 @@ object Intents {
         r(AssistantIntent.LOAN_OUTSTANDING, 10.0, "left", "loan"),
         r(AssistantIntent.LOAN_COUNT, 11.0, "howmany", "loan|emi", none = "left|txn|subs"),
         r(AssistantIntent.LOAN_REMAINING, 11.5, "left", "emi|loan|repay|pay", "howmany"),
+        r(AssistantIntent.LOAN_REMAINING, 11.4, "left", "emi", none = "income|afterw|spend|budget|howmuch|monthly"),
         r(AssistantIntent.LOAN_EMI_MONTHLY, 6.5, "emi", none = "income"),
         r(AssistantIntent.LOAN_EMI_MONTHLY, 9.0, "emi", "howmuch|monthly|total|pay", none = "income|left|howmany|whatif|afford|newemi|more"),
+        r(AssistantIntent.LOAN_EMI_MONTHLY, 8.7, "emi", "what|show", none = "income|left|howmany|whatif|afford|newemi|more|when|extra|interest|finish|which|ratepresent"),
         r(AssistantIntent.LOAN_FINISH, 9.4, "when", "emi"),
+        r(AssistantIntent.LOAN_FINISH, 10.0, "when", "loan|emi", "payoff"),
+        r(AssistantIntent.LOAN_FINISH, 10.0, "loan|emi", "finish", none = "howmany|which|extra|lump|amountpresent|faster|howmuch|whatif|priority"),
         r(AssistantIntent.LOAN_FINISH, 9.4, "when", "loan", "finish"),
         r(AssistantIntent.LOAN_FINISH, 10.0, "when", "emi|loan", "finish"),
         r(AssistantIntent.DEBT_FREE, 9.0, "debtfree"),
         r(AssistantIntent.DEBT_FREE, 9.0, "howlong", "loan|emi|debtfree"),
         r(AssistantIntent.LOAN_PRIORITY, 11.0, "which", "loan|emi", "priority|repay|pay|finish|should"),
         r(AssistantIntent.LOAN_PRIORITY, 10.5, "priority", "loan|emi"),
+        r(AssistantIntent.LOAN_PRIORITY, 11.0, "strategy"),
         r(AssistantIntent.LOAN_INTEREST, 9.0, "interest", none = "income"),
         r(AssistantIntent.LOAN_INTEREST, 9.4, "interest", "howmuch|total|pay|loan|emi"),
         r(AssistantIntent.LOAN_EXTRA, 11.0, "extra", "amountpresent|whatif|pay|repay|howmuch|can|loan|emi"),
         r(AssistantIntent.LOAN_EXTRA, 10.4, "whatif|can|save|howmuch", "pay|repay", "amountpresent", "more"),
+        r(AssistantIntent.LOAN_EXTRA, 10.45, "pay|repay", "amountpresent", "more", "loan|emi|monthly", none = "income"),
+        r(AssistantIntent.LOAN_LUMP, 11.5, "prepay", "amountpresent", none = "monthly"),
         r(AssistantIntent.LOAN_LUMP, 11.0, "lump|payoff", "amountpresent"),
         r(AssistantIntent.LOAN_LUMP, 9.5, "lump"),
-        r(AssistantIntent.LOAN_LUMP, 9.5, "payoff", "loan|emi", none = "howlong"),
-        r(AssistantIntent.LOAN_CHANGE_EMI, 11.0, "whatif", "emi", "amountpresent"),
+        r(AssistantIntent.LOAN_LUMP, 9.5, "payoff", "loan|emi", none = "howlong|when"),
+        r(AssistantIntent.LOAN_CHANGE_EMI, 11.0, "whatif", "emi", "amountpresent", none = "extra"),
         r(AssistantIntent.LOAN_CHANGE_EMI, 10.2, "more", "emi", "amountpresent"),
         r(AssistantIntent.LOAN_CHANGE_EMI, 10.0, "more", "emi", none = "afford|newemi|income"),
         r(AssistantIntent.LOAN_FASTER, 11.0, "faster"),
@@ -556,7 +582,7 @@ object Intents {
         r(AssistantIntent.FORECAST_SPEND, 9.5, "forecast", "spend"),
         r(AssistantIntent.FORECAST_SPEND, 9.0, "monthend", "spend"),
         r(AssistantIntent.FORECAST_LEFT, 10.5, "forecast", "left"),
-        r(AssistantIntent.FORECAST_BUDGET, 11.0, "forecast", "budget", "over"),
+        r(AssistantIntent.FORECAST_BUDGET, 11.0, "forecast", "budget", "over|within"),
         r(AssistantIntent.FORECAST_BUDGET, 10.6, "forecast", "over", "spend"),
         r(AssistantIntent.COMPARE_MONTHS, 8.0, "compare", none = "income|catpresent|category|loan|emi|subs"),
         r(AssistantIntent.COMPARE_MONTHS, 9.2, "compare", "spend", none = "catpresent|category"),
