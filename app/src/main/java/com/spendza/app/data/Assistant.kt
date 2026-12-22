@@ -18,11 +18,17 @@ data class AssistantReply(
     val followUps: List<String> = emptyList(),
 )
 
-data class AssistantContext(val input: IntelInput, val loanPayments: List<LoanPaymentEntity> = emptyList())
+data class AssistantContext(
+    val input: IntelInput,
+    val loanPayments: List<LoanPaymentEntity> = emptyList(),
+    val subPayments: List<SubscriptionPaymentEntity> = emptyList(),
+)
 
 data class FinanceSnapshot(
     val incomeMinor: Long?, val essentialsMinor: Long, val otherSpendMinor: Long, val subsMinor: Long, val emiMinor: Long,
     val outstandingMinor: Long, val hasSpendHistory: Boolean, val topFlexibleName: String?, val topFlexibleMinor: Long,
+    /** Spending in categories that are neither clearly essential nor clearly flexible (custom categories, "Other"). Included in [otherSpendMinor]. */
+    val unclassifiedMinor: Long = 0, val monthsUsed: Int = 0, val zeroSpendMonths: Int = 0, val skippedMonths: Int = 0, val usedPace: Boolean = false,
 ) {
     val spendMinor get() = essentialsMinor + otherSpendMinor
     val leftMinor: Long? get() = incomeMinor?.let { it - spendMinor - subsMinor - emiMinor }
@@ -32,6 +38,8 @@ data class FinanceSnapshot(
 }
 
 object Assistant {
+    const val UNKNOWN_TITLE = "I can help with your money questions"
+
     val suggestions = listOf(
         "How long until I am debt-free?",
         "How much of my income goes towards EMIs?",
@@ -41,9 +49,12 @@ object Assistant {
         "How much interest will I pay?",
         "How much debt do I have?",
         "How much of my income is already committed?",
+        "How much did I spend this month?",
+        "What is my biggest expense category?",
+        "Am I within my budget?",
+        "How healthy are my finances?",
     )
 
-    private val ESSENTIAL = listOf("food", "grocer", "bill", "rent", "utilit", "health", "medic", "transport", "fuel", "education", "insurance")
     private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy")
     private fun dateText(day: Long) = LocalDate.ofEpochDay(day).format(DATE_FMT)
 
@@ -58,34 +69,37 @@ object Assistant {
         }
     }
 
-    private fun isObligationTx(t: TransactionEntity) = t.note.endsWith(" subscription") || t.note.endsWith(" EMI")
-
-    /** Averages over the last (up to) three full months. Subscription and EMI payments are left out here because they are counted separately. */
-    fun snapshot(i: IntelInput, incomeOverride: Long? = null): FinanceSnapshot {
-        val essentialIds = i.cats.filter { c -> ESSENTIAL.any { c.name.lowercase().contains(it) } }.map { it.id }.toSet()
-        fun monthSpend(ym: java.time.YearMonth): Map<Long, Long> {
-            val (a, b) = Stats.monthBounds(ym)
-            return i.txs.filter { it.type == TxType.EXPENSE && it.epochDay in a..b && !isObligationTx(it) && !it.isSample }
-                .groupBy { it.categoryId }.mapValues { e -> e.value.sumOf { it.amountMinor } }
-        }
-        val prior = (1..3).map { monthSpend(i.month.minusMonths(it.toLong())) }.filter { it.isNotEmpty() }
+    /**
+     * Typical monthly picture from the last (up to) three full months. Subscription and EMI payments are left out of spending
+     * because they are counted separately from their schedules (found by the payment-table transaction ids, with the note suffix
+     * as a fallback for older records). Months with nothing recorded are left out of the average; months with other records but no
+     * spending count as zero. Sample data is not used. Categories are classified as essential, flexible or unclassified.
+     */
+    fun snapshot(i: IntelInput, incomeOverride: Long? = null, linked: Set<Long> = emptySet()): FinanceSnapshot {
+        val classOf = i.cats.associate { it.id to Facts.classOf(it) }
+        val infos = (1..3).map { Facts.monthInfo(i, linked, i.month.minusMonths(it.toLong()), excludeObligations = true, includeSamples = false) }
+        val used = infos.filter { it.status != MonthStatus.NO_RECORDS }
+        var pace = false
         val months: List<Map<Long, Long>> = when {
-            prior.isNotEmpty() -> prior
+            used.isNotEmpty() -> used.map { it.byCategory }
             i.today.dayOfMonth >= 7 -> {
-                val cur = monthSpend(i.month)
+                val cur = Facts.monthInfo(i, linked, i.month, excludeObligations = true, includeSamples = false)
                 val dim = i.month.lengthOfMonth()
-                listOf(cur.mapValues { it.value * dim / i.today.dayOfMonth })
+                if (cur.status == MonthStatus.NO_RECORDS) emptyList() else { pace = true; listOf(cur.byCategory.mapValues { it.value * dim / i.today.dayOfMonth }) }
             }
             else -> emptyList()
         }
         val avgByCat = if (months.isEmpty()) emptyMap() else months.flatMap { it.keys }.distinct().associateWith { c -> months.sumOf { it[c] ?: 0L } / months.size }
-        val ess = avgByCat.filter { it.key in essentialIds }.values.sum()
-        val other = avgByCat.filter { it.key !in essentialIds }.values.sum()
-        val flex = avgByCat.filter { it.key !in essentialIds }.maxByOrNull { it.value }
+        fun cls(id: Long) = classOf[id] ?: CatClass.UNCLASSIFIED
+        val ess = avgByCat.filter { cls(it.key) == CatClass.ESSENTIAL }.values.sum()
+        val other = avgByCat.filter { cls(it.key) != CatClass.ESSENTIAL }.values.sum()
+        val unclassified = avgByCat.filter { cls(it.key) == CatClass.UNCLASSIFIED }.values.sum()
+        val flex = avgByCat.filter { cls(it.key) == CatClass.FLEXIBLE }.maxByOrNull { it.value }
         return FinanceSnapshot(
             incomeOverride ?: Intelligence.monthlyIncome(i), ess, other,
             ObligationMath.subscriptionMonthly(i.subs), ObligationMath.loanMonthly(i.loans), ObligationMath.totalOutstanding(i.loans),
             months.isNotEmpty(), flex?.let { i.catName[it.key] }, flex?.value ?: 0L,
+            unclassified, months.size, if (pace) 0 else used.count { it.status == MonthStatus.ZERO_SPEND }, if (pace) 0 else infos.count { it.status == MonthStatus.NO_RECORDS }, pace,
         )
     }
 
@@ -117,58 +131,44 @@ object Assistant {
 
     private fun has(q: String, vararg w: String) = w.any { q.contains(it) }
 
-    fun reply(question: String, ctx: AssistantContext): AssistantReply {
-        val q = question.lowercase().trim()
-        val i = ctx.input
-        val amounts = amountsWithPosition(q)
-        val first = amounts.firstOrNull()?.second
-        val loanWord = has(q, "loan", "debt", "outstanding", "owe")
-        return when {
-            q.isBlank() -> unknown()
-            has(q, "income") && loanWord && amounts.size >= 2 && has(q, "how long", "debt-free", "debt free", "years", "become", "clear") -> hypothetical(q, amounts, ctx)
-            has(q, "lump", "one-time", "one time", "pay off", "settle") && first != null -> lumpSum(first, ctx)
-            (has(q, "extra", "additional", "more every", "more each", "more per", "more a month", "increase my emi", "prepay") ||
-                (has(q, "income") && has(q, "increase", "raise", "hike", "grows", "goes up")) ||
-                (has(q, "cut", "reduce", "save") && has(q, "expense", "spending", "more"))) && first != null -> extraPayment(first, q, ctx)
-            has(q, "what if") && has(q, "emi") && first != null && i.loans.count { it.status == LoanStatus.ACTIVE } == 1 -> changeEmi(first, ctx)
-            has(q, "last emi", "emis finish", "emi finish", "emis be completed", "emi be completed", "emis complete", "when will all") || (has(q, "when") && has(q, "emi")) -> lastEmi(ctx)
-            has(q, "faster", "speed up", "clear sooner", "clear my debt by", "increasing my payment", "reduce my repayment time", "shorten") -> faster(ctx)
-            has(q, "interest") -> interest(ctx)
-            has(q, "debt-free", "debt free", "how long", "how many years", "become free") -> debtFree(ctx)
-            has(q, "committed") -> committed(ctx)
-            has(q, "income") && has(q, "emi", "percent", "share") -> emiShare(ctx)
-            has(q, "left", "remain", "after expenses", "spare", "save each month") -> moneyLeft(ctx)
-            has(q, "outstanding", "total debt", "how much debt", "owe", "how much loan") -> outstanding(ctx)
-            else -> unknown()
-        }
-    }
+    /** Answers one question with no memory of earlier ones. */
+    fun reply(question: String, ctx: AssistantContext): AssistantReply = respond(question, ctx, ConvState()).first
 
-    private fun unknown() = AssistantReply(
-        "I can help with debt and EMIs",
-        listOf("I answer a fixed set of money questions using the data on your phone. I am not an AI, so I cannot answer anything outside these topics."),
-        followUps = suggestions.take(4),
+    /** Answers a question and returns the updated conversation memory, which the caller passes back with the next question. */
+    fun respond(question: String, ctx: AssistantContext, state: ConvState): Pair<AssistantReply, ConvState> = AssistantEngine.respond(question, ctx, state)
+
+    /** Which financial intent a question resolves to, without answering it. */
+    fun classify(question: String, input: IntelInput): Understanding = Intents.classify(question, input)
+
+    internal fun unknown() = AssistantReply(
+        UNKNOWN_TITLE,
+        listOf(
+            "I answer a fixed set of money questions using the data on your phone. I am not an AI, so I cannot answer anything outside these topics.",
+            "Try asking about your spending, income, a category, your budget, subscriptions, loans or EMIs.",
+        ),
+        followUps = listOf("How much did I spend this month?", "What is my biggest expense category?", "How much debt do I have?", "How healthy are my finances?"),
     )
 
-    private fun activeInputs(i: IntelInput) = i.loans.filter { it.status == LoanStatus.ACTIVE && it.outstandingMinor > 0 }.map { it.toInput() }
+    internal fun activeInputs(i: IntelInput) = i.loans.filter { it.status == LoanStatus.ACTIVE && it.outstandingMinor > 0 }.map { it.toInput() }
 
-    private fun noLoans() = AssistantReply(
+    internal fun noLoans() = AssistantReply(
         "No active loans", listOf("You have no active EMIs recorded, so there is no debt to clear. Add a loan under Settings, EMIs & loans."),
         followUps = listOf("How much of my income is already committed?", "How much money is left after expenses and EMIs?"),
     )
 
-    private fun incomeMissing(what: String) = AssistantReply(
+    internal fun incomeMissing(what: String) = AssistantReply(
         "I need your income",
         listOf("To work out $what I need your monthly income. Record your salary as income, or tell me, for example: \"My monthly income is \u20B930,000. How long to be debt-free?\""),
     )
 
-    private val BASE_ASSUMPTIONS = listOf(
+    internal val BASE_ASSUMPTIONS = listOf(
         "Every loan keeps paying its current EMI until it is cleared.",
         "Interest uses each loan's saved rate and calculation type.",
     )
 
     // ---------- topics ----------
 
-    private fun debtFree(ctx: AssistantContext): AssistantReply {
+    internal fun debtFree(ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loans = activeInputs(i)
         if (loans.isEmpty()) return noLoans()
@@ -190,7 +190,7 @@ object Assistant {
         return AssistantReply("Your debt-free estimate", lines, assumptions, listOf("What if I pay \u20B92,000 extra every month?", "How much interest will I pay?"))
     }
 
-    private fun lastEmi(ctx: AssistantContext): AssistantReply {
+    internal fun lastEmi(ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loans = activeInputs(i)
         if (loans.isEmpty()) return noLoans()
@@ -202,7 +202,7 @@ object Assistant {
         return AssistantReply("When your EMIs finish", lines, BASE_ASSUMPTIONS + if (plan.approximate) listOf("Loans without a rate are treated as interest free (approximate).") else emptyList(), listOf("How long until I am debt-free?", "What if I pay \u20B92,000 extra every month?"))
     }
 
-    private fun outstanding(ctx: AssistantContext): AssistantReply {
+    internal fun outstanding(ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val active = i.loans.filter { it.status == LoanStatus.ACTIVE }
         if (active.isEmpty()) return noLoans()
@@ -216,7 +216,7 @@ object Assistant {
         )
     }
 
-    private fun interest(ctx: AssistantContext): AssistantReply {
+    internal fun interest(ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loans = activeInputs(i)
         if (loans.isEmpty()) return noLoans()
@@ -229,8 +229,8 @@ object Assistant {
         return AssistantReply("Interest on your loans", lines, BASE_ASSUMPTIONS, listOf("How much faster can I clear my debt by paying more?", "What if I pay \u20B92,000 extra every month?"))
     }
 
-    private fun emiShare(ctx: AssistantContext): AssistantReply {
-        val s = snapshot(ctx.input)
+    internal fun emiShare(ctx: AssistantContext): AssistantReply {
+        val s = snapshot(ctx.input, linked = Facts.linkedIds(ctx))
         val income = s.incomeMinor ?: return incomeMissing("how much of your income goes to EMIs")
         if (s.emiMinor == 0L) return AssistantReply("EMIs and income", listOf("You have no active EMIs, so none of your ${inr(income)} monthly income goes to loan repayments."))
         val pct = s.emiMinor * 100 / income
@@ -242,8 +242,8 @@ object Assistant {
         )
     }
 
-    private fun committed(ctx: AssistantContext): AssistantReply {
-        val s = snapshot(ctx.input)
+    internal fun committed(ctx: AssistantContext): AssistantReply {
+        val s = snapshot(ctx.input, linked = Facts.linkedIds(ctx))
         val income = s.incomeMinor ?: return incomeMissing("how much of your income is committed")
         val total = s.subsMinor + s.emiMinor
         val lines = listOf(
@@ -254,29 +254,58 @@ object Assistant {
         return AssistantReply("What is already committed", lines, listOf("Yearly subscriptions are shown as one twelfth per month."), listOf("How much money is left after expenses and EMIs?"))
     }
 
-    private fun moneyLeft(ctx: AssistantContext): AssistantReply {
-        val s = snapshot(ctx.input)
+    internal fun moneyLeft(ctx: AssistantContext): AssistantReply {
+        val i = ctx.input
+        val linked = Facts.linkedIds(ctx)
+        val s = snapshot(i, linked = linked)
         val income = s.incomeMinor ?: return incomeMissing("how much is left each month")
         val left = s.leftMinor!!
         val lines = ArrayList<String>()
+        lines.add(
+            if (left >= 0) "About ${inr(left)} a month is left after your usual spending, subscriptions and EMIs (an estimate)."
+            else "Your usual spending, subscriptions and EMIs exceed your income by about ${inr(-left)} a month (an estimate).",
+        )
         lines.add("Income: ${inr(income)}")
         lines.add("Usual spending: ${inr(s.spendMinor)} (essentials ${inr(s.essentialsMinor)}, other ${inr(s.otherSpendMinor)})")
         lines.add("Subscriptions: ${inr(s.subsMinor)}")
         lines.add("EMIs: ${inr(s.emiMinor)}")
-        lines.add(if (left >= 0) "Left over: ${inr(left)} a month." else "You are short by ${inr(-left)} a month.")
-        if (left > 0) lines.add("After keeping ${inr(s.bufferMinor!!)} (10% of income) as emergency savings, about ${inr(s.capacityMinor!!)} could go towards extra loan repayment.")
-        val assumptions = mutableListOf("Spending is your average over the last full months you recorded, without subscription or EMI payments (those are counted separately, so nothing is counted twice).", "Essentials means categories like food, bills, transport, health and education.")
+        if (left > 0) {
+            val hasLoans = i.loans.any { it.status == LoanStatus.ACTIVE && it.outstandingMinor > 0 }
+            lines.add(
+                if (hasLoans) "After keeping ${inr(s.bufferMinor!!)} (10% of income) as emergency savings, about ${inr(s.capacityMinor!!)} could go towards extra loan repayment."
+                else "After keeping ${inr(s.bufferMinor!!)} (10% of income) as emergency savings, about ${inr(s.capacityMinor!!)} is free to spend or save.",
+            )
+        }
+        val (a, b) = Stats.monthBounds(i.month)
+        val inc = Facts.sum(Facts.incomes(i, a, b))
+        val exp = Facts.sum(Facts.expenses(i, a, b))
+        if (inc > 0 || exp > 0) lines.add("This month so far (recorded): income ${inr(inc)} minus spending ${inr(exp)} = ${inr(inc - exp)}.")
+        val assumptions = mutableListOf(
+            "Spending is your average over the last full months you recorded, without subscription or EMI payments (those are counted separately, so nothing is counted twice).",
+            "Essentials means categories like food, bills, transport, health and education. Custom categories are not assumed to be optional.",
+            "Money left over is not the same as money saved: it only becomes savings if you set it aside.",
+        )
+        if (s.usedPace) assumptions.add("No full month is recorded yet, so this month's pace so far was used.")
+        else if (s.monthsUsed > 0) {
+            var t = "Averaged over ${s.monthsUsed} month${if (s.monthsUsed == 1) "" else "s"}"
+            if (s.zeroSpendMonths > 0) t += ", including ${s.zeroSpendMonths} with no spending recorded (counted as zero)"
+            if (s.skippedMonths > 0) t += "; ${s.skippedMonths} month${if (s.skippedMonths == 1) "" else "s"} with no records at all ${if (s.skippedMonths == 1) "was" else "were"} left out"
+            assumptions.add("$t.")
+        }
         if (!s.hasSpendHistory) assumptions.add("No spending history is recorded yet, so spending shows as zero and the leftover is overstated.")
-        return AssistantReply("What is left each month", lines, assumptions, listOf("What if I pay \u20B92,000 extra every month?", "How long until I am debt-free?"))
+        return AssistantReply(
+            "What is left each month", lines, assumptions,
+            if (i.loans.any { it.status == LoanStatus.ACTIVE }) listOf("What if I pay \u20B92,000 extra every month?", "How long until I am debt-free?") else listOf("How much should I keep aside?", "Am I saving enough?"),
+        )
     }
 
-    private fun extraPayment(extra: Long, q: String, ctx: AssistantContext): AssistantReply {
+    internal fun extraPayment(extra: Long, q: String, ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loans = activeInputs(i)
         if (loans.isEmpty()) return noLoans()
         val base = DebtPlanner.plan(loans, i.todayDay)
         val withExtra = DebtPlanner.plan(loans, i.todayDay, extra)
-        val s = snapshot(i)
+        val s = snapshot(i, linked = Facts.linkedIds(ctx))
         val lines = ArrayList<String>()
         val wording = when {
             has(q, "income") -> "Putting an extra ${inr(extra)} a month of income towards debt"
@@ -303,7 +332,7 @@ object Assistant {
         return AssistantReply("What if you pay ${inr(extra)} more", lines, assumptions, listOf("How much faster can I clear my debt by paying more?", "How much interest will I pay?"))
     }
 
-    private fun lumpSum(lump: Long, ctx: AssistantContext): AssistantReply {
+    internal fun lumpSum(lump: Long, ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loans = activeInputs(i)
         if (loans.isEmpty()) return noLoans()
@@ -321,7 +350,7 @@ object Assistant {
         return AssistantReply("A one-time prepayment", lines, BASE_ASSUMPTIONS + listOf("Your EMI stays the same, so the loan finishes earlier instead of the EMI shrinking."), listOf("What if I pay \u20B92,000 extra every month?"))
     }
 
-    private fun changeEmi(newEmi: Long, ctx: AssistantContext): AssistantReply {
+    internal fun changeEmi(newEmi: Long, ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loan = i.loans.first { it.status == LoanStatus.ACTIVE }
         val base = LoanMath.simulate(loan.outstandingMinor, loan.originalMinor, loan.interestType, loan.annualPct, loan.freq, loan.emiMinor)
@@ -334,12 +363,12 @@ object Assistant {
         return AssistantReply("If your EMI were ${inr(newEmi)}", lines, BASE_ASSUMPTIONS, listOf("How long until I am debt-free?"))
     }
 
-    private fun faster(ctx: AssistantContext): AssistantReply {
+    internal fun faster(ctx: AssistantContext): AssistantReply {
         val i = ctx.input
         val loans = activeInputs(i)
         if (loans.isEmpty()) return noLoans()
         val base = DebtPlanner.plan(loans, i.todayDay)
-        val s = snapshot(i)
+        val s = snapshot(i, linked = Facts.linkedIds(ctx))
         val options = mutableListOf(100_000L, 200_000L, 500_000L)
         s.capacityMinor?.takeIf { it >= 50_000 && it !in options }?.let { options.add(it / 100 * 100) }
         val lines = ArrayList<String>()
@@ -357,12 +386,12 @@ object Assistant {
         return AssistantReply("Clearing debt faster", lines, BASE_ASSUMPTIONS + listOf("Extra money goes to the highest-interest monthly loan first."), listOf("What if I pay \u20B95,000 extra every month?"))
     }
 
-    private fun hypothetical(q: String, amounts: List<Pair<Int, Long>>, ctx: AssistantContext): AssistantReply {
+    internal fun hypothetical(q: String, amounts: List<Pair<Int, Long>>, ctx: AssistantContext): AssistantReply {
         val incomeIdx = q.indexOf("income")
         val loanIdx = listOf("loan", "debt", "outstanding", "owe").map { q.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: 0
         val income = amounts.firstOrNull { it.first > incomeIdx }?.second ?: amounts[0].second
         val loan = amounts.firstOrNull { it.first > loanIdx && it.second != income }?.second ?: amounts.last().second
-        val s = snapshot(ctx.input, incomeOverride = income)
+        val s = snapshot(ctx.input, incomeOverride = income, linked = Facts.linkedIds(ctx))
         val rate = parseRate(q)
         val lines = ArrayList<String>()
         lines.add("Income: ${inr(income)} a month")
