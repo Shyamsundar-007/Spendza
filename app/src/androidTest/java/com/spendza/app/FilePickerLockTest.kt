@@ -40,7 +40,14 @@ class FilePickerLockTest {
         Thread.sleep(3_000)
         shell("input text 1234")
         device.pressEnter()
-        rule.waitUntil(30_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("Spendza is locked")).fetchSemanticsNodes().isEmpty() }
+        try {
+            rule.waitUntil(20_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("Spendza is locked")).fetchSemanticsNodes().isEmpty() }
+        } catch (e: Throwable) {
+            val out = java.io.ByteArrayOutputStream()
+            device.dumpWindowHierarchy(out)
+            val seen = Regex("(?:text|content-desc|package)=\"([^\"]+)\"").findAll(out.toString()).map { it.groupValues[1] }.distinct().toList()
+            throw AssertionError("still locked after entering the PIN. On screen: $seen; focus: " + shell("dumpsys window").lines().filter { "mCurrentFocus" in it })
+        }
     }
 
     @Test fun backupAndRestoreThroughThePickerWithAppLockOn() {

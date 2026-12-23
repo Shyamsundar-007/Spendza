@@ -1,5 +1,10 @@
 package com.spendza.app.ui.screens
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -82,7 +87,13 @@ fun OnboardingScreen(onStart: () -> Unit) {
 @Composable
 fun LockScreen(onUnlock: () -> Unit) {
     val c = Sp.c
-    LaunchedEffect(Unit) { onUnlock() }
+    // Prompt once, and only when in the foreground: this screen can be composed while another app (such as the
+    // file picker) is still in front, where a biometric prompt is silently dropped.
+    var asked by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (!asked) { asked = true; onUnlock() }
+        onPauseOrDispose { }
+    }
     Column(
         Modifier.fillMaxSize().background(c.bg).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding().navigationBarsPadding().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
