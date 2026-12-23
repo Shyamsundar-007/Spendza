@@ -32,8 +32,19 @@ class LockContentTest {
                 val ctx = instr.targetContext
                 ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 Thread.sleep(3_000)
-                device.pressBack() // dismiss the system unlock prompt
-                assertTrue("lock screen expected", device.wait(Until.hasObject(By.text("Spendza is locked")), 10_000))
+                // Dismiss the system unlock prompt. With a PIN the first Back may only close the keyboard.
+                var shown = false
+                repeat(3) {
+                    if (!shown) {
+                        device.pressBack()
+                        shown = device.wait(Until.hasObject(By.text("Spendza is locked")), 5_000)
+                    }
+                }
+                if (!shown) {
+                    val out = java.io.ByteArrayOutputStream()
+                    device.dumpWindowHierarchy(out)
+                    org.junit.Assert.fail("lock screen expected, UI=" + out.toString().take(4000))
+                }
                 assertTrue("app content must not exist while locked", !device.hasObject(By.desc("Settings")))
             } finally {
                 instr.runOnMainSync { vm?.setAppLock(false) }
