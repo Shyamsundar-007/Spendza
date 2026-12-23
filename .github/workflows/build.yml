@@ -9,6 +9,9 @@ permissions:
   contents: write
 
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+
   build:
     runs-on: ubuntu-latest
     steps:
