@@ -52,12 +52,50 @@ adb shell locksettings set-pin 1234
 out=$(adb shell am instrument -w -e pinSet true -e class com.spendza.app.LockContentTest "$RUNNER" 2>&1 | tr -d '\r')
 echo "$out"
 if echo "$out" | grep -q "^OK (1 test)"; then pass "App lock hides all app content while locked"; else fail "App lock hides all app content while locked"; fi
+adb shell rm -f '/sdcard/Download/spendza-backup*'
+out=$(adb shell am instrument -w -e pinSet true -e class com.spendza.app.FilePickerLockTest "$RUNNER" 2>&1 | tr -d '\r')
+echo "$out"
+if echo "$out" | grep -q "^OK (1 test)"; then pass "Encrypted backup and restore through the file picker with app lock on"; else fail "File picker backup/restore with app lock"; fi
+
+# Low memory: the system kills the backgrounded process while the lock is on.
+lockstate() { adb shell am instrument -w -e lock "$1" -e class com.spendza.app.LockStateTest "$RUNNER" 2>&1 | tr -d '\r'; }
+lockstate on | grep -q "^OK (" || fail "could not switch app lock on"
+adb shell monkey -p "$APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 8
+adb shell input keyevent KEYCODE_HOME; sleep 2
+old_pid=$(adb shell pidof "$APP" | tr -d '\r')
+adb shell am send-trim-memory "$APP" COMPLETE >/dev/null 2>&1
+adb shell am kill "$APP"; sleep 3
+if [ -z "$(adb shell pidof "$APP" | tr -d '\r')" ]; then pass "background process $old_pid was killed"; else fail "process was not killed"; fi
+adb shell monkey -p "$APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 8
+adb shell uiautomator dump /sdcard/locked.xml >/dev/null 2>&1
+ui=$(adb shell cat /sdcard/locked.xml)
+if [ -n "$ui" ] && ! echo "$ui" | grep -qE 'content-desc="(Settings|Add transaction)"'; then pass "after process death the app relaunches locked"; else fail "app content visible after process death with lock on"; fi
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell am force-stop "$APP"
+lockstate off | grep -q "^OK (" || fail "could not switch app lock off"
 adb shell locksettings clear --old 1234
 check_alarm "daily reminder alarm is registered"
 
 adb shell am force-stop "$APP"
 run_instrument com.spendza.app.PersistenceTest "Data and settings persist after process restart"
 check_alarm "reminder alarm registered after relaunch"
+
+# Low memory: activities are destroyed as soon as they are left.
+adb shell settings put global always_finish_activities 1
+adb shell monkey -p "$APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 8
+for i in 1 2 3; do adb shell input keyevent KEYCODE_HOME; sleep 1; adb shell monkey -p "$APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4; done
+adb shell uiautomator dump /sdcard/ui2.xml >/dev/null 2>&1
+if adb shell cat /sdcard/ui2.xml | grep -q 'content-desc="Settings"'; then pass "survives repeated activity destruction"; else fail "app did not come back after activity destruction"; fi
+adb shell settings put global always_finish_activities 0
+adb shell am force-stop "$APP"
+
+run_instrument com.spendza.app.LargeHistoryUiTest "100,000 transactions: restore, backup and every tab"
+adb logcat -d -s SpendzaPerf
+
+adb shell am instrument -w -e phase kill -e class com.spendza.app.InterruptedRestoreTest "$RUNNER" 2>&1 | tr -d '\r'
+out=$(adb shell am instrument -w -e phase verify -e class com.spendza.app.InterruptedRestoreTest "$RUNNER" 2>&1 | tr -d '\r')
+echo "$out"
+if echo "$out" | grep -q "^OK ("; then pass "process killed mid-restore leaves the data unchanged"; else fail "data changed after interrupted restore"; fi
 
 echo "::group::Reboot"
 adb reboot

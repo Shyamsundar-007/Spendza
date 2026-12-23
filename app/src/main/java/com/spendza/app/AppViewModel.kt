@@ -64,6 +64,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun guarded(fallback: String, block: suspend () -> Unit) = viewModelScope.launch {
         try { block() } catch (e: Exception) { fail(e.message?.takeIf { it.isNotBlank() } ?: fallback) }
+        catch (e: OutOfMemoryError) { fail("$fallback: not enough memory. Your data was not changed.") }
     }
 
     private var knownMonth = YearMonth.now()
@@ -320,9 +321,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A null password means it was lost (process restarted): fail rather than silently write an unencrypted file. */
     fun backup(uri: Uri, password: String?) = guarded("Backup failed") {
         if (password == null) error("Backup was interrupted. Please start it again.")
-        val json = repo.backupJson().toByteArray(Charsets.UTF_8)
-        val bytes = if (password.isEmpty()) json else BackupCrypto.encrypt(json, password.toCharArray())
+        val bytes = withContext(Dispatchers.Default) {
+            val json = repo.backupJson().toByteArray(Charsets.UTF_8)
+            if (password.isEmpty()) json else BackupCrypto.encrypt(json, password.toCharArray())
+        }
+        // Never produce a file that restore would refuse to open.
+        if (bytes.size > MAX_BACKUP_BYTES) error("Your history is too large for a backup file. Use Export to CSV and report this.")
         write(uri, bytes)
+        if (!read(uri).contentEquals(bytes)) error("The backup could not be verified. Please try again.")
         ok(if (password.isEmpty()) "Backup saved (not password protected)" else "Encrypted backup saved")
     }
 
@@ -330,11 +336,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val bytes = read(uri)
         val plain = if (BackupCrypto.isEncrypted(bytes)) {
             if (password == null) { restorePasswordFor.value = uri; return@guarded }
-            try { BackupCrypto.decrypt(bytes, password.toCharArray()) }
+            try { withContext(Dispatchers.Default) { BackupCrypto.decrypt(bytes, password.toCharArray()) } }
             catch (e: java.security.GeneralSecurityException) { fail("Wrong password or damaged file"); return@guarded }
         } else bytes
         restoreConfirm.value = try {
-            BackupCodec.decode(String(plain, Charsets.UTF_8))
+            withContext(Dispatchers.Default) { BackupCodec.decode(String(plain, Charsets.UTF_8)) }
         } catch (e: IllegalArgumentException) {
             fail(e.message?.takeIf { it.isNotBlank() } ?: "That is not a valid Spendza backup"); return@guarded
         } catch (e: org.json.JSONException) {

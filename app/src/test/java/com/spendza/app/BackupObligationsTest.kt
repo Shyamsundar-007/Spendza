@@ -108,6 +108,37 @@ class BackupObligationsTest {
         assertEquals(before, snapshot())
     }
 
+    @Test fun failureAtTheVeryLastRestoreStepRollsEverythingBack() = runBlocking {
+        seed()
+        val before = snapshot()
+        val exploding = object : AbstractList<BudgetEntity>() {
+            override val size = 1
+            override fun get(index: Int): BudgetEntity = throw IllegalStateException("interrupted")
+        }
+        val replacement = BackupData(before.categories, emptyList(), exploding, emptyList())
+        assertTrue(runCatching { repo.restore(replacement) }.isFailure)
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun recordsTheAppItselfProducesPassTheStricterRestoreChecks() = runBlocking {
+        seed()
+        val cid = snapshot().categories.first { it.kind == TxType.EXPENSE }.id
+        val first = java.time.LocalDate.of(1900, 1, 1).toEpochDay()
+        val last = java.time.LocalDate.of(2100, 12, 31).toEpochDay()
+        repo.saveTransaction(TransactionEntity(type = TxType.EXPENSE, amountMinor = 1, categoryId = cid, epochDay = first))
+        repo.saveTransaction(TransactionEntity(type = TxType.EXPENSE, amountMinor = Money.MAX_MINOR, categoryId = cid, epochDay = last))
+        for (type in InterestType.values()) {
+            val id = ob.addLoan(
+                LoanEntity(name = "L $type", originalMinor = 100_000, outstandingMinor = 100_000, emiMinor = 100, annualRateBps = 10_000,
+                    interestType = type, freq = BillFreq.YEARLY, anchorEpochDay = 20_000, nextDueEpochDay = 20_000, startEpochDay = first,
+                    endEpochDay = last, tenurePeriods = 1200, categoryId = cid),
+            )
+            ob.payLoan(id, today = 20_000)
+        }
+        val produced = snapshot()
+        assertEquals(produced, BackupCodec.decode(repo.backupJson()))
+    }
+
     @Test fun paymentForMissingSubscriptionIsRejected() {
         val o = JSONObject(repo.let { runBlocking { it.backupJson() } })
         o.put(

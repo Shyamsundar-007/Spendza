@@ -89,16 +89,31 @@ object BackupCodec {
     }
 
     /** SHA-256 over a key-sorted form of everything except the checksum itself. Detects damage, not deliberate forgery. */
-    private fun checksum(o: JSONObject): String =
-        MessageDigest.getInstance("SHA-256").digest(canonical(o, "sha256").toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
-    private fun canonical(v: Any?, skip: String? = null): String = when (v) {
-        is JSONObject -> v.keys().asSequence().filter { it != skip }.sorted()
-            .joinToString(",", "{", "}") { JSONObject.quote(it) + ":" + canonical(v.get(it)) }
-        is JSONArray -> (0 until v.length()).joinToString(",", "[", "]") { canonical(v.get(it)) }
-        is String -> JSONObject.quote(v)
-        else -> v.toString()
+    private fun checksum(o: JSONObject): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        // Fed piece by piece: building one canonical String would double the memory a large history needs.
+        fun put(t: String) = md.update(t.toByteArray(Charsets.UTF_8))
+        fun walk(v: Any?, skip: String?) {
+            when (v) {
+                is JSONObject -> {
+                    put("{")
+                    v.keys().asSequence().filter { it != skip }.sorted().forEachIndexed { n, k ->
+                        if (n > 0) put(",")
+                        put(JSONObject.quote(k)); put(":"); walk(v.get(k), null)
+                    }
+                    put("}")
+                }
+                is JSONArray -> {
+                    put("[")
+                    for (n in 0 until v.length()) { if (n > 0) put(","); walk(v.get(n), null) }
+                    put("]")
+                }
+                is String -> put(JSONObject.quote(v))
+                else -> put(v.toString())
+            }
+        }
+        walk(o, "sha256")
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Parses and fully validates a backup. Throws IllegalArgumentException with a readable message. */
@@ -244,15 +259,20 @@ object BackupCodec {
 
 /** Optional password protection for backup files: PBKDF2-HMAC-SHA256 + AES-256-GCM. */
 object BackupCrypto {
-    private val MAGIC = "SPZB1".toByteArray()
+    /** SPZB1 files (150,000 iterations) stay readable; new files are SPZB2. */
+    private val MAGIC_V1 = "SPZB1".toByteArray()
+    private val MAGIC = "SPZB2".toByteArray()
     private const val SALT = 16
     private const val IV = 12
-    private const val ITER = 150_000
+    private const val ITER_V1 = 150_000
+    private const val ITER = 600_000
 
-    fun isEncrypted(b: ByteArray) = b.size > MAGIC.size && b.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
+    private fun hasMagic(b: ByteArray, m: ByteArray) = b.size > m.size && b.copyOfRange(0, m.size).contentEquals(m)
 
-    private fun key(pw: CharArray, salt: ByteArray): SecretKeySpec {
-        val spec = PBEKeySpec(pw, salt, ITER, 256)
+    fun isEncrypted(b: ByteArray) = hasMagic(b, MAGIC) || hasMagic(b, MAGIC_V1)
+
+    private fun key(pw: CharArray, salt: ByteArray, iterations: Int): SecretKeySpec {
+        val spec = PBEKeySpec(pw, salt, iterations, 256)
         val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         return SecretKeySpec(raw, "AES")
     }
@@ -262,7 +282,7 @@ object BackupCrypto {
         val salt = ByteArray(SALT).also { rnd.nextBytes(it) }
         val iv = ByteArray(IV).also { rnd.nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, key(pw, salt), GCMParameterSpec(128, iv))
+        c.init(Cipher.ENCRYPT_MODE, key(pw, salt, ITER), GCMParameterSpec(128, iv))
         return MAGIC + salt + iv + c.doFinal(plain)
     }
 
@@ -273,7 +293,7 @@ object BackupCrypto {
         val salt = data.copyOfRange(p, p + SALT); p += SALT
         val iv = data.copyOfRange(p, p + IV); p += IV
         val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, key(pw, salt), GCMParameterSpec(128, iv))
+        c.init(Cipher.DECRYPT_MODE, key(pw, salt, if (hasMagic(data, MAGIC_V1)) ITER_V1 else ITER), GCMParameterSpec(128, iv))
         return c.doFinal(data, p, data.size - p)
     }
 }
