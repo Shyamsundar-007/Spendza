@@ -9,6 +9,10 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
     steps:
       - uses: actions/checkout@v4
 
@@ -30,10 +34,10 @@ jobs:
           SPENDZA_SIGN_RELEASE_WITH_DEBUG: "true"
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleRelease --stacktrace
 
-      - name: Emulator checks (Android 14, x86_64)
+      - name: Emulator checks (API ${{ matrix.api }}, x86_64)
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           disable-animations: true
@@ -43,6 +47,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator-logs
+          name: emulator-logs-${{ matrix.api }}
           path: emulator-logs/
           if-no-files-found: ignore

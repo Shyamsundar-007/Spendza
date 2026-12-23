@@ -2,6 +2,7 @@ package com.spendza.app.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -24,7 +25,7 @@ object BackupCodec {
     fun encode(data: BackupData): String {
         val o = JSONObject()
         o.put("app", "Spendza")
-        o.put("version", 2)
+        o.put("version", 3)
         o.put("exportedAt", System.currentTimeMillis())
         o.put("categories", JSONArray().also { a ->
             data.categories.forEach {
@@ -83,7 +84,21 @@ object BackupCodec {
                     .put("balance", it.balanceAfterMinor).put("transactionId", it.transactionId ?: JSONObject.NULL))
             }
         })
+        o.put("sha256", checksum(o))
         return o.toString()
+    }
+
+    /** SHA-256 over a key-sorted form of everything except the checksum itself. Detects damage, not deliberate forgery. */
+    private fun checksum(o: JSONObject): String =
+        MessageDigest.getInstance("SHA-256").digest(canonical(o, "sha256").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun canonical(v: Any?, skip: String? = null): String = when (v) {
+        is JSONObject -> v.keys().asSequence().filter { it != skip }.sorted()
+            .joinToString(",", "{", "}") { JSONObject.quote(it) + ":" + canonical(v.get(it)) }
+        is JSONArray -> (0 until v.length()).joinToString(",", "[", "]") { canonical(v.get(it)) }
+        is String -> JSONObject.quote(v)
+        else -> v.toString()
     }
 
     /** Parses and fully validates a backup. Throws IllegalArgumentException with a readable message. */
@@ -91,7 +106,7 @@ object BackupCodec {
         try {
             val o = JSONObject(json)
             require(o.optString("app") == "Spendza") { "This is not a Spendza backup" }
-            require(o.optInt("version", 0) in 1..2) { "Unsupported backup version" }
+            require(o.optInt("version", 0) in 1..3) { "Unsupported backup version" }
 
             fun <T> JSONArray.mapObjs(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
 
@@ -214,6 +229,8 @@ object BackupCodec {
             require(loanPays.map { it.loanId to it.dueEpochDay }.toSet().size == loanPays.size) { "Backup has duplicate loan payments" }
             unique(subPays) { it.id }
             unique(loanPays) { it.id }
+            // Versions 1 and 2 were written without a checksum and stay restorable.
+            if (o.getInt("version") >= 3) require(o.optString("sha256") == checksum(o)) { "Backup failed its integrity check" }
             return BackupData(cats, txs, buds, recs, subs, subPays, loans, loanPays)
         } catch (e: StackOverflowError) {
             throw IllegalArgumentException("The backup file is damaged")

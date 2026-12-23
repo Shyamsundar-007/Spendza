@@ -91,6 +91,23 @@ class BackupObligationsTest {
         assertTrue(db.loanDao().getAll().isEmpty())
     }
 
+    @Test fun exportWipeImportRestoresEveryRecord() = runBlocking {
+        seed()
+        val before = snapshot()
+        val json = repo.backupJson()
+        repo.restore(BackupData(emptyList(), emptyList(), emptyList(), emptyList()))
+        repo.restore(BackupCodec.decode(json))
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun failedRestoreLeavesExistingDataUntouched() = runBlocking {
+        seed()
+        val before = snapshot()
+        val broken = before.copy(subscriptions = before.subscriptions + before.subscriptions)
+        assertTrue(runCatching { repo.restore(broken) }.isFailure)
+        assertEquals(before, snapshot())
+    }
+
     @Test fun paymentForMissingSubscriptionIsRejected() {
         val o = JSONObject(repo.let { runBlocking { it.backupJson() } })
         o.put(

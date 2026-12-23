@@ -48,7 +48,8 @@ jobs:
       - name: Release build (unsigned, proves that minification works)
         run: |
           echo "SIGNED=false" >> "$GITHUB_ENV"
-          ./gradlew --no-daemon assembleRelease --stacktrace
+          ./gradlew --no-daemon assembleRelease bundleRelease --stacktrace
+          ls -l app/build/outputs/bundle/release/*.aab
 
       - name: Verify package id, version, permissions and signing
         run: |
@@ -119,6 +120,7 @@ jobs:
           path: dist/*
 
       - name: Publish debug pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: debug-build-${{ github.run_number }}

@@ -19,12 +19,12 @@ fun signingValue(envName: String, propName: String): String? =
 
 android {
     namespace = "com.spendza.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.spendza.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // An explicit SPENDZA_VERSION_CODE (the release workflow uses the git commit count) wins, so a newer
         // release always installs over an older one. Other CI builds fall back to the run number.
         versionCode = System.getenv("SPENDZA_VERSION_CODE")?.toIntOrNull()

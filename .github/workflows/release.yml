@@ -10,7 +10,12 @@ permissions:
   actions: read
 
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+
   release:
+    needs: security
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +83,7 @@ jobs:
           export SPENDZA_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           export SPENDZA_VERSION_CODE=$(git rev-list --count HEAD)
           echo "VERSION_CODE=$SPENDZA_VERSION_CODE" >> "$GITHUB_ENV"
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease --stacktrace
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease bundleRelease --stacktrace
 
       - name: Verify the signed APK
         run: |
@@ -98,11 +103,19 @@ jobs:
           if [ "$SIGNED_FP" != "$KEY_FP" ]; then echo "::error::APK was not signed with the configured keystore"; exit 1; fi
           echo "Signed with the configured key. versionCode $VERSION_CODE."
 
+      - name: Verify the signed App Bundle
+        run: |
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          jarsigner -verify "$AAB" | grep -q "jar verified"
+          AAB_FP=$(keytool -printcert -jarfile "$AAB" | grep -m1 'SHA256:' | sed 's/.*SHA256: *//')
+          if [ "$AAB_FP" != "$CERT_SHA256" ]; then echo "::error::AAB was not signed with the configured keystore"; exit 1; fi
+
       - name: Prepare release files
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/Spendza-release.apk
-          (cd dist && sha256sum Spendza-release.apk > SHA256SUMS-release.txt && cat SHA256SUMS-release.txt)
+          cp app/build/outputs/bundle/release/app-release.aab dist/Spendza-release.aab
+          (cd dist && sha256sum Spendza-release.apk Spendza-release.aab > SHA256SUMS-release.txt && cat SHA256SUMS-release.txt)
           {
             echo "Signed release built from commit ${GITHUB_SHA} (workflow run ${GITHUB_RUN_ID})."
             echo
@@ -113,6 +126,11 @@ jobs:
             echo "Install or update: download Spendza-release.apk and open it. Updates install over the previous release and keep your data, as long as they come from this same signing key."
             echo "Coming from a debug build? Debug builds use a different key, so back up first (Settings > Back up), uninstall the debug app, install this release, then restore."
           } > release-notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spendza-release
+          path: dist/*
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -125,6 +143,7 @@ jobs:
           make_latest: true
           files: |
             dist/Spendza-release.apk
+            dist/Spendza-release.aab
             dist/SHA256SUMS-release.txt
 
       - name: Remove the keystore from the runner
