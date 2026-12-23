@@ -29,20 +29,32 @@ class FilePickerLockTest {
     private val device = UiDevice.getInstance(instr)
 
     private fun shell(c: String) = device.executeShellCommand(c)
-    private fun waitFor(s: BySelector, what: String) = device.wait(Until.findObject(s), 20_000) ?: run {
+    private fun waitFor(s: BySelector, what: String) = run {
+        runCatching { rule.waitUntil(20_000) { device.hasObject(s) } }
+        device.findObject(s)
+    } ?: run {
         val out = java.io.ByteArrayOutputStream()
         device.dumpWindowHierarchy(out)
         val seen = Regex("(?:text|content-desc)=\"([^\"]+)\"").findAll(out.toString()).map { it.groupValues[1] }.toList()
         throw AssertionError("$what not found. On screen: $seen")
     }
 
+    private fun pump(what: String, timeout: Long = 20_000, done: () -> Boolean) {
+        try {
+            rule.waitUntil(timeout) { done() }
+        } catch (e: Throwable) {
+            waitFor(By.text(Pattern.compile("(?!)")), what)
+        }
+    }
+
     private fun enterPin() {
-        waitFor(By.text("Unlock Spendza"), "unlock prompt")
+        // Wait through the Compose rule: its clock only draws frames while the test is waiting on it.
+        pump("unlock prompt") { device.hasObject(By.text("Unlock Spendza")) }
         Thread.sleep(3_000)
         shell("input keyevent KEYCODE_1 KEYCODE_2 KEYCODE_3 KEYCODE_4")
         Thread.sleep(500)
         device.pressEnter()
-        if (!device.wait(Until.gone(By.text("Unlock Spendza")), 8_000)) {
+        if (runCatching { pump("prompt closed", 8_000) { !device.hasObject(By.text("Unlock Spendza")) } }.isFailure) {
             // Some images do not route injected keys to the prompt: tap the on-screen keypad instead.
             listOf("1", "2", "3", "4").forEach { d -> (device.findObject(By.desc(d)) ?: device.findObject(By.text(d)))?.click(); Thread.sleep(300) }
             (device.findObject(By.desc("Next")) ?: device.findObject(By.desc("Done")) ?: device.findObject(By.desc("Enter")))?.click()
