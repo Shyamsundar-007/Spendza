@@ -80,6 +80,12 @@ object ReminderEngine {
             .setContentText(r.body)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setAutoCancel(true)
+            // On a secure lock screen that hides sensitive content, show no name or amount.
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_spendza)
+                    .setContentTitle("Spendza payment reminder").build(),
+            )
             .setContentIntent(open)
             .apply { if (r.subText.isNotBlank()) setSubText(r.subText) }
             .build()

@@ -11,10 +11,6 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -22,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -50,14 +47,18 @@ class MainActivity : FragmentActivity() {
             }
             SpendzaTheme(dark) {
                 Box(Modifier.fillMaxSize().background(Sp.c.bg)) {
+                    val screens = rememberSaveableStateHolder()
                     if (p != null) {
                         LaunchedEffect(p.appLock) {
                             applySecureFlag(p.appLock)
                             if (!p.appLock) unlocked = true
                         }
-                        SpendzaApp(vm, onSetLock = ::setLock)
-                        AnimatedVisibility(p.appLock && !unlocked, enter = fadeIn(tween(120)), exit = fadeOut(tween(260))) {
+                        // While locked the app is not composed at all: an overlay would leave sheets and dialogs
+                        // (separate windows) on top of it, and would leave the content readable by accessibility.
+                        if (p.appLock && !unlocked) {
                             LockScreen(onUnlock = ::tryUnlock)
+                        } else {
+                            screens.SaveableStateProvider("app") { SpendzaApp(vm, onSetLock = ::setLock) }
                         }
                     }
                 }

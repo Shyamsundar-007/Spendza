@@ -48,6 +48,11 @@ run_instrument com.spendza.app.HomeDashboardTest "Home dashboard: insight card, 
 run_instrument com.spendza.app.AssistantChatTest "Assistant chat: follow-ups, context across recreation, reset on clear"
 run_instrument com.spendza.app.IconTest "Launcher icon: adaptive, opaque teal background, transparent foreground, no white tile"
 run_instrument com.spendza.app.LockTest "App lock: lock screen, lock-out fallback, secure window flag"
+adb shell locksettings set-pin 1234
+out=$(adb shell am instrument -w -e pinSet true -e class com.spendza.app.LockContentTest "$RUNNER" 2>&1 | tr -d '\r')
+echo "$out"
+if echo "$out" | grep -q "^OK (1 test)"; then pass "App lock hides all app content while locked"; else fail "App lock hides all app content while locked"; fi
+adb shell locksettings clear --old 1234
 check_alarm "daily reminder alarm is registered"
 
 adb shell am force-stop "$APP"

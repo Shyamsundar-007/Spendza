@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
-private const val MAX_BACKUP_BYTES = 100L * 1024 * 1024
+private const val MAX_BACKUP_BYTES = 25L * 1024 * 1024
 
 data class UiEvent(
     val message: String,
@@ -314,7 +314,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ok("CSV exported")
     }
 
-    fun backup(uri: Uri, password: String) = guarded("Backup failed") {
+    /** Held here, never saved to disk, so it survives activity recreation and the lock screen while the file picker is open. */
+    var pendingBackupPassword: String? = null
+
+    /** A null password means it was lost (process restarted): fail rather than silently write an unencrypted file. */
+    fun backup(uri: Uri, password: String?) = guarded("Backup failed") {
+        if (password == null) error("Backup was interrupted. Please start it again.")
         val json = repo.backupJson().toByteArray(Charsets.UTF_8)
         val bytes = if (password.isEmpty()) json else BackupCrypto.encrypt(json, password.toCharArray())
         write(uri, bytes)

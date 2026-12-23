@@ -191,7 +191,6 @@ fun SettingsScreen(
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
     val cur = Currencies.INR
     var backupDialog by remember { mutableStateOf(false) }
-    var pendingPassword by remember { mutableStateOf("") }
     val restorePwFor by vm.restorePasswordFor.collectAsState()
     val restoreConfirm by vm.restoreConfirm.collectAsState()
 
@@ -199,8 +198,8 @@ fun SettingsScreen(
         if (uri != null) vm.exportCsv(uri)
     }
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) vm.backup(uri, pendingPassword)
-        pendingPassword = ""
+        if (uri != null) vm.backup(uri, vm.pendingBackupPassword)
+        vm.pendingBackupPassword = null
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.restoreFrom(uri, null)
@@ -266,7 +265,7 @@ fun SettingsScreen(
             "Back up your data", "Add a password to encrypt the file with AES-256, or leave it empty for a plain backup. If you forget the password, the backup cannot be opened.",
             confirm = true, okLabel = "Choose location",
             onOk = { pw ->
-                pendingPassword = pw
+                vm.pendingBackupPassword = pw
                 backupDialog = false
                 backupLauncher.launch("spendza-backup-${LocalDate.now()}.spzb")
             },

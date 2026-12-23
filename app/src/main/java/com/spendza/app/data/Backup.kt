@@ -95,6 +95,11 @@ object BackupCodec {
 
             fun <T> JSONArray.mapObjs(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
 
+            val days = -25567L..84006L // 1900-01-01 to 2200-01-01
+            fun JSONObject.day(k: String): Long = getLong(k).also { require(it in days) { "Backup contains an invalid date" } }
+            fun <T> unique(list: List<T>, key: (T) -> Any) =
+                require(list.map(key).toSet().size == list.size) { "Backup has duplicate records" }
+
             val cats = LegacyNames.normalize(o.getJSONArray("categories").mapObjs {
                 CategoryEntity(
                     id = it.getLong("id"), name = it.getString("name"), iconKey = it.getString("icon"),
@@ -112,7 +117,7 @@ object BackupCodec {
                 require(cid in ids) { "Backup references a missing category" }
                 TransactionEntity(
                     id = it.getLong("id"), type = TxType.valueOf(it.getString("type")), amountMinor = amount,
-                    categoryId = cid, epochDay = it.getLong("day"), note = it.optString("note", ""),
+                    categoryId = cid, epochDay = it.day("day"), note = it.optString("note", ""),
                     createdAt = it.optLong("createdAt"),
                     recurringId = if (it.isNull("recurringId")) null else it.getLong("recurringId"),
                     isSample = it.optBoolean("sample"),
@@ -133,11 +138,15 @@ object BackupCodec {
                 RecurringEntity(
                     id = it.getLong("id"), type = TxType.valueOf(it.getString("type")), amountMinor = amount,
                     categoryId = cid, note = it.optString("note", ""), freq = Freq.valueOf(it.getString("freq")),
-                    startEpochDay = it.getLong("start"),
-                    lastGeneratedEpochDay = if (it.isNull("last")) null else it.getLong("last"),
+                    startEpochDay = it.day("start"),
+                    lastGeneratedEpochDay = if (it.isNull("last")) null else it.day("last"),
                     active = it.optBoolean("active", true),
                 )
             }
+            unique(txs) { it.id }
+            unique(txs.filter { it.recurringId != null }) { it.recurringId!! to it.epochDay }
+            unique(buds) { it.categoryId }
+            unique(recs) { it.id }
             fun JSONObject.list(name: String): JSONArray = optJSONArray(name) ?: JSONArray()
             fun JSONObject.longOrNull(k: String): Long? = if (isNull(k)) null else getLong(k)
 
@@ -148,8 +157,8 @@ object BackupCodec {
                 require(cid in ids) { "Backup references a missing category" }
                 SubscriptionEntity(
                     id = it.getLong("id"), name = it.getString("name"), amountMinor = amount,
-                    freq = BillFreq.valueOf(it.getString("freq")), anchorEpochDay = it.getLong("anchor"),
-                    nextDueEpochDay = it.getLong("next"), paymentMethod = it.optString("method", ""), categoryId = cid,
+                    freq = BillFreq.valueOf(it.getString("freq")), anchorEpochDay = it.day("anchor"),
+                    nextDueEpochDay = it.day("next"), paymentMethod = it.optString("method", ""), categoryId = cid,
                     status = SubStatus.valueOf(it.getString("status")), reminderOn = it.optBoolean("reminder", true),
                     createdAt = it.optLong("createdAt"),
                 )
@@ -162,8 +171,8 @@ object BackupCodec {
                 val sid = it.getLong("subscriptionId")
                 require(sid in subIds) { "Backup has a payment for a missing subscription" }
                 SubscriptionPaymentEntity(
-                    id = it.getLong("id"), subscriptionId = sid, dueEpochDay = it.getLong("due"),
-                    paidEpochDay = it.getLong("paid"), amountMinor = amount, transactionId = it.longOrNull("transactionId"),
+                    id = it.getLong("id"), subscriptionId = sid, dueEpochDay = it.day("due"),
+                    paidEpochDay = it.day("paid"), amountMinor = amount, transactionId = it.longOrNull("transactionId"),
                 )
             }
             require(subPays.map { it.subscriptionId to it.dueEpochDay }.toSet().size == subPays.size) { "Backup has duplicate subscription payments" }
@@ -175,13 +184,15 @@ object BackupCodec {
                 require(emi in 1..Money.MAX_MINOR && original in 1..Money.MAX_MINOR && outstanding in 0..Money.MAX_MINOR) { "Backup contains an invalid loan amount" }
                 val cid = it.getLong("categoryId")
                 require(cid in ids) { "Backup references a missing category" }
+                require(it.isNull("rateBps") || it.getInt("rateBps") in 0..10_000) { "Backup contains an invalid interest rate" }
+                require(it.isNull("tenure") || it.getInt("tenure") in 1..1200) { "Backup contains an invalid tenure" }
                 LoanEntity(
                     id = it.getLong("id"), name = it.getString("name"), originalMinor = original, outstandingMinor = outstanding,
                     emiMinor = emi, freq = BillFreq.valueOf(it.getString("freq")),
                     annualRateBps = if (it.isNull("rateBps")) null else it.getInt("rateBps"),
                     interestType = InterestType.valueOf(it.getString("interestType")),
-                    anchorEpochDay = it.getLong("anchor"), nextDueEpochDay = it.getLong("next"), startEpochDay = it.getLong("start"),
-                    endEpochDay = it.longOrNull("end"), tenurePeriods = if (it.isNull("tenure")) null else it.getInt("tenure"),
+                    anchorEpochDay = it.day("anchor"), nextDueEpochDay = it.day("next"), startEpochDay = it.day("start"),
+                    endEpochDay = if (it.isNull("end")) null else it.day("end"), tenurePeriods = if (it.isNull("tenure")) null else it.getInt("tenure"),
                     status = LoanStatus.valueOf(it.getString("status")), reminderOn = it.optBoolean("reminder", true),
                     categoryId = cid, createdAt = it.optLong("createdAt"),
                 )
@@ -192,14 +203,20 @@ object BackupCodec {
                 val lid = it.getLong("loanId")
                 require(lid in loanIds) { "Backup has a payment for a missing loan" }
                 require(it.getLong("amount") in 1..Money.MAX_MINOR) { "Backup contains an invalid loan payment" }
+                require(it.getLong("principal") in 0..Money.MAX_MINOR && it.getLong("interest") in 0..Money.MAX_MINOR &&
+                    it.getLong("balance") in 0..Money.MAX_MINOR) { "Backup contains an invalid loan payment" }
                 LoanPaymentEntity(
-                    id = it.getLong("id"), loanId = lid, dueEpochDay = it.getLong("due"), paidEpochDay = it.getLong("paid"),
+                    id = it.getLong("id"), loanId = lid, dueEpochDay = it.day("due"), paidEpochDay = it.day("paid"),
                     amountMinor = it.getLong("amount"), principalMinor = it.getLong("principal"), interestMinor = it.getLong("interest"),
                     balanceAfterMinor = it.getLong("balance"), transactionId = it.longOrNull("transactionId"),
                 )
             }
             require(loanPays.map { it.loanId to it.dueEpochDay }.toSet().size == loanPays.size) { "Backup has duplicate loan payments" }
+            unique(subPays) { it.id }
+            unique(loanPays) { it.id }
             return BackupData(cats, txs, buds, recs, subs, subPays, loans, loanPays)
+        } catch (e: StackOverflowError) {
+            throw IllegalArgumentException("The backup file is damaged")
         } catch (e: IllegalArgumentException) {
             throw e
         } catch (e: Exception) {
