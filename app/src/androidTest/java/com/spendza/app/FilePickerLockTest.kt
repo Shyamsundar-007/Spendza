@@ -37,9 +37,17 @@ class FilePickerLockTest {
     }
 
     private fun enterPin() {
+        waitFor(By.text("Unlock Spendza"), "unlock prompt")
         Thread.sleep(3_000)
-        shell("input text 1234")
+        shell("input keyevent KEYCODE_1 KEYCODE_2 KEYCODE_3 KEYCODE_4")
+        Thread.sleep(500)
         device.pressEnter()
+        if (!device.wait(Until.gone(By.text("Unlock Spendza")), 8_000)) {
+            // Some images do not route injected keys to the prompt: tap the on-screen keypad instead.
+            listOf("1", "2", "3", "4").forEach { d -> (device.findObject(By.desc(d)) ?: device.findObject(By.text(d)))?.click(); Thread.sleep(300) }
+            (device.findObject(By.desc("Next")) ?: device.findObject(By.desc("Done")) ?: device.findObject(By.desc("Enter")))?.click()
+                ?: device.pressEnter()
+        }
         try {
             rule.waitUntil(20_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("Spendza is locked")).fetchSemanticsNodes().isEmpty() }
         } catch (e: Throwable) {
