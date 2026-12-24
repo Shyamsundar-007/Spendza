@@ -51,7 +51,7 @@ run_instrument com.spendza.app.LockTest "App lock: lock screen, lock-out fallbac
 adb shell locksettings set-pin 1234
 out=$(adb shell am instrument -w -e pinSet true -e class com.spendza.app.LockContentTest "$RUNNER" 2>&1 | tr -d '\r')
 echo "$out"
-if echo "$out" | grep -q "^OK (1 test)"; then pass "App lock hides all app content while locked"; else fail "App lock hides all app content while locked"; fi
+if echo "$out" | grep -q "^OK (2 tests)"; then pass "App lock hides all app content while locked"; else fail "App lock hides all app content while locked"; fi
 adb shell rm -f '/sdcard/Download/spendza-backup*'
 out=$(adb shell am instrument -w -e pinSet true -e class com.spendza.app.FilePickerLockTest "$RUNNER" 2>&1 | tr -d '\r')
 echo "$out"

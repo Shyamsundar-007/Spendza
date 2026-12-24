@@ -1,5 +1,7 @@
 package com.spendza.app
 
+import androidx.compose.runtime.mutableStateOf
+import com.spendza.app.ui.SheetTarget
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -24,6 +26,10 @@ data class UiEvent(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+    // Held here so an unsaved entry survives the lock screen, which removes the whole app UI.
+    val sheet = mutableStateOf<SheetTarget?>(null)
+    val returnTo = mutableStateOf<SheetTarget?>(null)
+
     private val db = AppDatabase.get(app)
     val repo = Repository(db)
     private val ob = ObligationRepository(db)

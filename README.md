@@ -4,7 +4,7 @@ A fully offline expense, subscription and EMI tracker for Android, built with Ko
 
 - **No internet permission and no AI.** Everything, including Intelligence and the Assistant, is plain rule-based arithmetic running on the phone. The manifest declares only `USE_BIOMETRIC`, `POST_NOTIFICATIONS` and `RECEIVE_BOOT_COMPLETED`. `allowBackup` is off.
 - **All data stays on the device** in a Room database (schema v2). Preferences live in DataStore.
-- Package `com.spendza.app` · version 1.0.0 (versionCode 1) · minSdk 26
+- Package `com.spendza.app` · version 1.0.0 (versionCode set by CI) · minSdk 26
 
 ## Download
 
@@ -12,6 +12,8 @@ Debug APKs are built by GitHub Actions and attached to pre-releases named `debug
 <https://github.com/Shyamsundar-007/Spendza/releases>
 
 The debug APK is signed with the standard Android debug key. Enable "install unknown apps" for your browser or file manager, open the APK and install it. It is a debug build, not a Play Store release.
+
+Privacy policy: [docs/privacy-policy.md](docs/privacy-policy.md). Play Console text and graphics: [docs/play](docs/play/listing.md).
 
 ## Features
 

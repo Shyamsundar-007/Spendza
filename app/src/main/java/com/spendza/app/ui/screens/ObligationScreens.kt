@@ -285,11 +285,13 @@ fun SubscriptionsScreen(
     AskNotificationPermission()
     val c = Sp.c
     val today = remember { LocalDate.now().toEpochDay() }
-    var editing by remember { mutableStateOf<SubscriptionEntity?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<SubscriptionEntity?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var expanded by remember { mutableStateOf<Long?>(null) }
     val list = (subs ?: emptyList()).sortedWith(compareBy({ it.status.ordinal }, { it.nextDueEpochDay }, { it.id }))
+    val editing = list.firstOrNull { it.id == editingId }
+    val deleting = list.firstOrNull { it.id == deletingId }
     val active = list.filter { it.status == SubStatus.ACTIVE }
 
     Column(Modifier.fillMaxSize().background(c.bg)) {
@@ -338,8 +340,8 @@ fun SubscriptionsScreen(
                     SubscriptionCard(
                         s, (payments ?: emptyList()).filter { it.subscriptionId == s.id }, cats?.firstOrNull { it.id == s.categoryId }, today,
                         expanded == s.id, { expanded = if (expanded == s.id) null else s.id },
-                        onPay = { onPay(s.id) }, onEdit = { editing = s },
-                        onStatus = { onStatus(s.id, it) }, onDelete = { deleting = s }, onReminder = { onReminder(s, it) },
+                        onPay = { onPay(s.id) }, onEdit = { editingId = s.id },
+                        onStatus = { onStatus(s.id, it) }, onDelete = { deletingId = s.id }, onReminder = { onReminder(s, it) },
                     )
                 }
             }
@@ -347,11 +349,11 @@ fun SubscriptionsScreen(
     }
 
     if (adding) SubscriptionSheet(null, cats ?: emptyList(), { adding = false }) { onSave(it) }
-    editing?.let { e -> SubscriptionSheet(e, cats ?: emptyList(), { editing = null }) { onSave(it) } }
+    editing?.let { e -> SubscriptionSheet(e, cats ?: emptyList(), { editingId = null }) { onSave(it) } }
     deleting?.let { d ->
         ConfirmDialog(
             "Delete ${d.name}?", "Its payment history is removed. Payments you already recorded stay in your expenses.", "Delete",
-            { onDelete(d.id); deleting = null }, { deleting = null }, danger = true,
+            { onDelete(d.id); deletingId = null }, { deletingId = null }, danger = true,
         )
     }
 }
@@ -490,12 +492,15 @@ fun EmiScreen(
     AskNotificationPermission()
     val c = Sp.c
     val today = remember { LocalDate.now().toEpochDay() }
-    var editing by remember { mutableStateOf<LoanEntity?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<LoanEntity?>(null) }
-    var closing by remember { mutableStateOf<LoanEntity?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var closingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var expanded by remember { mutableStateOf<Long?>(null) }
     val list = (loans ?: emptyList()).sortedWith(compareBy({ it.status.ordinal }, { it.nextDueEpochDay }, { it.id }))
+    val editing = list.firstOrNull { it.id == editingId }
+    val deleting = list.firstOrNull { it.id == deletingId }
+    val closing = list.firstOrNull { it.id == closingId }
     val active = list.filter { it.status == LoanStatus.ACTIVE }
     val plan = remember(active, today) { DebtPlanner.plan(active.map { it.toInput() }, today) }
 
@@ -554,7 +559,7 @@ fun EmiScreen(
                     LoanCard(
                         l, (payments ?: emptyList()).filter { it.loanId == l.id }, cats?.firstOrNull { it.id == l.categoryId }, today,
                         plan.outcomes.firstOrNull { it.id == l.id }, expanded == l.id, { expanded = if (expanded == l.id) null else l.id },
-                        onPay = { onPay(l.id) }, onEdit = { editing = l }, onClose = { closing = l }, onDelete = { deleting = l }, onReminder = { onReminder(l, it) },
+                        onPay = { onPay(l.id) }, onEdit = { editingId = l.id }, onClose = { closingId = l.id }, onDelete = { deletingId = l.id }, onReminder = { onReminder(l, it) },
                     )
                 }
             }
@@ -562,12 +567,12 @@ fun EmiScreen(
     }
 
     if (adding) LoanSheet(null, cats ?: emptyList(), { adding = false }) { onSave(it) }
-    editing?.let { e -> LoanSheet(e, cats ?: emptyList(), { editing = null }) { onSave(it) } }
+    editing?.let { e -> LoanSheet(e, cats ?: emptyList(), { editingId = null }) { onSave(it) } }
     closing?.let { l ->
-        ConfirmDialog("Close ${l.name}?", "Closed loans stop reminders and are no longer part of your outstanding debt. History is kept.", "Close loan", { onClose(l.id); closing = null }, { closing = null })
+        ConfirmDialog("Close ${l.name}?", "Closed loans stop reminders and are no longer part of your outstanding debt. History is kept.", "Close loan", { onClose(l.id); closingId = null }, { closingId = null })
     }
     deleting?.let { d ->
-        ConfirmDialog("Delete ${d.name}?", "Its repayment history is removed. EMIs you already recorded stay in your expenses.", "Delete", { onDelete(d.id); deleting = null }, { deleting = null }, danger = true)
+        ConfirmDialog("Delete ${d.name}?", "Its repayment history is removed. EMIs you already recorded stay in your expenses.", "Delete", { onDelete(d.id); deletingId = null }, { deletingId = null }, danger = true)
     }
 }
 

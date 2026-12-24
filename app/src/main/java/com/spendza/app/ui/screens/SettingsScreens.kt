@@ -48,6 +48,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +91,14 @@ import com.spendza.app.ui.numStyle
 import com.spendza.app.ui.pressable
 import java.time.LocalDate
 import java.time.YearMonth
+
+private val PRIVACY_TEXT = listOf(
+    "Spendza does not collect, send, sell or share any data. It has no internet permission, no account, no ads and no analytics.",
+    "What you enter (transactions, budgets, subscriptions, loans and settings) is stored only in the app's private storage on your phone. Android cloud backup is turned off.",
+    "Files leave the app only when you export a CSV or a backup to a location you choose. Protect a backup with a password if it may be seen by others. CSV files are not encrypted.",
+    "Notifications are created on your phone. The optional app lock uses Android's screen lock or biometrics; Spendza never sees your fingerprint, face or PIN.",
+    "Uninstalling the app or clearing its storage deletes its data. Exported files stay until you delete them.",
+).joinToString("\n\n")
 
 @Composable
 fun BackHeader(title: String, onBack: () -> Unit) {
@@ -192,6 +201,7 @@ fun SettingsScreen(
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
     val cur = Currencies.INR
     var backupDialog by remember { mutableStateOf(false) }
+    var privacy by rememberSaveable { mutableStateOf(false) }
     val restorePwFor by vm.restorePasswordFor.collectAsState()
     val restoreConfirm by vm.restoreConfirm.collectAsState()
 
@@ -256,9 +266,22 @@ fun SettingsScreen(
             }
             Group("About") {
                 SettingRow(Icons.Outlined.Lock, "Spendza $version", "Stored only on this device. No account, no analytics, and the app has no internet permission.")
+                HorizontalDivider(color = c.border)
+                SettingRow(Icons.Outlined.Lock, "Privacy policy", "How Spendza handles your data", { privacy = true })
             }
         }
         Gap(110)
+    }
+
+    if (privacy) {
+        AlertDialog(
+            onDismissRequest = { privacy = false }, containerColor = c.surface,
+            title = { Text("Privacy policy", style = MaterialTheme.typography.headlineSmall, color = c.ink) },
+            text = {
+                Text(PRIVACY_TEXT, style = MaterialTheme.typography.bodyMedium, color = c.inkMuted, modifier = Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { TextButton(onClick = { privacy = false }) { Text("Close", color = c.brand) } },
+        )
     }
 
     if (backupDialog) {
@@ -306,9 +329,10 @@ fun CategoriesScreen(
     initialKind: TxType = TxType.EXPENSE,
 ) {
     val c = Sp.c
-    var kindIdx by remember(initialKind) { mutableStateOf(if (initialKind == TxType.INCOME) 1 else 0) }
-    var editing by remember { mutableStateOf<CategoryEntity?>(null) }
-    var creating by remember { mutableStateOf(false) }
+    var kindIdx by rememberSaveable(initialKind) { mutableStateOf(if (initialKind == TxType.INCOME) 1 else 0) }
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    val editing = cats?.firstOrNull { it.id == editingId }
     val kind = if (kindIdx == 0) TxType.EXPENSE else TxType.INCOME
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -327,7 +351,7 @@ fun CategoriesScreen(
             LazyColumn(Modifier.weight(1f)) {
                 items(list, key = { it.id }) { cat ->
                     Row(
-                        Modifier.fillMaxWidth().animateItemCompat().pressable { editing = cat }.padding(vertical = 10.dp),
+                        Modifier.fillMaxWidth().animateItemCompat().pressable { editingId = cat.id }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CategoryBadge(cat, 46.dp)
@@ -362,7 +386,7 @@ fun CategoriesScreen(
         CategoryEditorSheet(
             cat, cat.kind, taken, onSave = onSave,
             onDelete = if (cat.isDefault) null else { { onDelete(cat.id) } },
-            onDismiss = { editing = null },
+            onDismiss = { editingId = null },
         )
     }
 }

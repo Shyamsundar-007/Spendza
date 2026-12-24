@@ -453,7 +453,7 @@ fun AmountDialog(
     title: String, cur: CurrencyInfo, initialMinor: Long?, onSave: (Long) -> Unit, onRemove: (() -> Unit)?, onDismiss: () -> Unit,
 ) {
     val c = Sp.c
-    var text by remember { mutableStateOf(initialMinor?.let { Money.toPlain(it).removeSuffix(".00") } ?: "") }
+    var text by rememberSaveable { mutableStateOf(initialMinor?.let { Money.toPlain(it).removeSuffix(".00") } ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = c.surface,

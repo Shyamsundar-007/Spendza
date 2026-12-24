@@ -1,5 +1,8 @@
 package com.spendza.app
 
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,6 +43,29 @@ class LockContentTest {
                 rule.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isEmpty())
         } finally {
             rule.runOnUiThread { vm.setAppLock(false) }
+        }
+    }
+
+    @Test fun unsavedEntrySurvivesLocking() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pinSet") == "true")
+        rule.startIfOnboarding()
+        val vm = vm()
+        try {
+            rule.runOnUiThread { vm.setAppLock(true) }
+            rule.waitUntil(10_000) { vm.prefs.value?.appLock == true }
+            rule.onNodeWithContentDescription("Add transaction").performClick()
+            rule.waitForText("New expense")
+            rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("432")
+            rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            rule.waitForText("Spendza is locked")
+            // Turning the lock off stands in for a successful unlock.
+            rule.runOnUiThread { vm.setAppLock(false) }
+            rule.waitForText("New expense")
+            assertTrue("typed amount was lost",
+                rule.onAllNodesWithText("432", substring = true).fetchSemanticsNodes().isNotEmpty())
+        } finally {
+            rule.runOnUiThread { vm.setAppLock(false); vm.sheet.value = null }
         }
     }
 }

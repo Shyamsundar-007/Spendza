@@ -169,9 +169,9 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
     val isTab = AppTab.entries.any { it.route == current }
     val snack = remember { SnackbarHostState() }
     val haptic = LocalHapticFeedback.current
-    var sheet by remember { mutableStateOf<SheetTarget?>(null) }
+    var sheet by vm.sheet
     // Set when the Add tile sends the user to Categories; going back reopens the sheet with the form as they left it.
-    var returnTo by remember { mutableStateOf<SheetTarget?>(null) }
+    var returnTo by vm.returnTo
     LaunchedEffect(current) {
         val back = returnTo
         if (back != null && AppTab.entries.any { it.route == current }) { sheet = back; returnTo = null }

@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +73,7 @@ fun BudgetsScreen(
     month: YearMonth, onMonth: (YearMonth) -> Unit, onSet: (Long, Long) -> Unit, onClear: (Long) -> Unit, warnPct: Int = 80,
 ) {
     val c = Sp.c
-    var target by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var target by rememberSaveable { mutableStateOf<Pair<Long, String>?>(null) }
     var picker by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
