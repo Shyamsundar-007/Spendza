@@ -160,6 +160,9 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
     val loanPays by vm.loanPayments.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val month by vm.month.collectAsStateWithLifecycle()
+    val linked = remember(subPays, loanPays) {
+        (loanPays.orEmpty().mapNotNull { it.transactionId } + subPays.orEmpty().mapNotNull { it.transactionId }).toSet()
+    }
     val p: Prefs = prefs ?: Prefs()
     val cur = Currencies.INR
 
@@ -222,7 +225,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
             ) {
                 composable(AppTab.HOME.route) {
                     HomeScreen(
-                        txs, cats, budgets, cur, month, { vm.month.value = it },
+                        txs, cats, budgets, cur, month, { vm.month.value = it }, subs, loans, linked,
                         onOpenTx = { sheet = SheetTarget.Detail(it) },
                         onSeeAll = { goTab(AppTab.TRANSACTIONS) },
                         onSeeAnalytics = { goTab(AppTab.ANALYTICS) },
@@ -251,7 +254,7 @@ fun SpendzaApp(vm: AppViewModel, onSetLock: (Boolean) -> Unit) {
                 }
                 composable(AppTab.INTELLIGENCE.route) {
                     IntelligenceScreen(
-                        txs, cats, budgets, subs, loans, p,
+                        txs, cats, budgets, subs, loans, linked, p,
                         onWarnPct = { vm.setWarnPct(it) },
                         onConfirm = { vm.confirmRecurring(it) },
                         onDismiss = { vm.dismissRecurring(it) },

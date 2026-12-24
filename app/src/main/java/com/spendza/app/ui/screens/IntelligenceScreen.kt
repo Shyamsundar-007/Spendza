@@ -76,7 +76,7 @@ private fun rupee(minor: Long) = Money.format(minor, Currencies.INR, decimals = 
 @Composable
 fun IntelligenceScreen(
     txs: List<TransactionEntity>?, cats: List<CategoryEntity>?, budgets: List<BudgetEntity>?,
-    subs: List<SubscriptionEntity>?, loans: List<LoanEntity>?, prefs: Prefs,
+    subs: List<SubscriptionEntity>?, loans: List<LoanEntity>?, linked: Set<Long>, prefs: Prefs,
     onWarnPct: (Int) -> Unit, onConfirm: (RecurringCandidate) -> Unit, onDismiss: (String) -> Unit,
     onAssistant: () -> Unit, onSubscriptions: () -> Unit, onEmis: () -> Unit,
 ) {
@@ -103,8 +103,8 @@ fun IntelligenceScreen(
             IntelSkeleton()
             return@Column
         }
-        val input = remember(txs, cats, budgets, subs, loans, prefs.warnPct) {
-            IntelInput(txs, cats, budgets, subs, loans, LocalDate.now(), prefs.warnPct)
+        val input = remember(txs, cats, budgets, subs, loans, linked, prefs.warnPct) {
+            IntelInput(txs, cats, budgets, subs, loans, LocalDate.now(), prefs.warnPct, linked)
         }
         val dismissed = prefs.dismissedRecurring
         val bundle by produceState<IntelBundle?>(null, input, dismissed) {

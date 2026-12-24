@@ -75,6 +75,17 @@ class IntelligenceTest {
         assertEquals(false, ok.willOverspend)
     }
 
+    @Test fun screenForecastMatchesChatAndDoesNotPaceEmis() {
+        val f = AssistantFixture
+        val emi = f.tx(f.d(2025, 6, 6), 9_000, "Bills", "Car loan EMI")
+        val i = f.input.copy(txs = f.txs + emi)
+        val p = Intelligence.prediction(i)
+        val chat = f.text(Assistant.reply("How much will I spend this month?", AssistantContext(i)))
+        assertTrue(chat, chat.contains("about ${inr(p.projectedMinor)}"))
+        val without = Intelligence.prediction(f.input)
+        assertEquals(without.projectedMinor + 900_000L, p.projectedMinor)
+    }
+
     @Test fun predictionRefusesToGuessWithTooLittleData() {
         val p = Intelligence.prediction(input(listOf(tx(d(2025, 6, 1), 100)), on = d(2025, 6, 2)))
         assertFalse(p.enoughData)

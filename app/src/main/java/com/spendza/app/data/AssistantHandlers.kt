@@ -777,27 +777,11 @@ internal object Handlers {
 
     // ------------------------------------------------------------ forecasts and comparisons
 
-    /** This month's expected spending. Recorded obligations and unpaid dues are added as they are; only other spending is paced. */
-    private data class Projection(val total: Long, val spent: Long, val unpaid: Long, val paced: Boolean)
-
-    private fun project(e: E): Projection {
-        val (a, b) = Stats.monthBounds(e.i.month)
-        val today = e.today.toEpochDay()
-        val soFar = Facts.expenses(e.i, a, today)
-        val variable = soFar.filter { !Facts.isObligation(it, e.linked) }
-        val spent = Facts.sum(soFar)
-        val later = Facts.sum(Facts.expenses(e.i, today + 1, b))
-        val due = ObligationMath.unpaidInMonth(e.i.subs, e.i.loans, e.i.month).total
-        val elapsed = e.today.dayOfMonth
-        val paced = elapsed >= 3 && variable.size >= 3
-        val varTotal = Facts.sum(variable)
-        val rest = if (paced) varTotal * (e.i.month.lengthOfMonth() - elapsed) / elapsed else 0L
-        return Projection(spent + rest + later + due, spent, due, paced)
-    }
+    private fun project(e: E) = Intelligence.projection(e.i.copy(linked = e.linked))
 
     private const val PACE_NOTE = "An estimate: everyday spending is assumed to continue at the pace so far. EMIs and subscriptions are added from their due dates, not paced."
 
-    private fun tooEarly(x: Projection) = r("Too early to forecast", listOf(
+    private fun tooEarly(x: Intelligence.Projection) = r("Too early to forecast", listOf(
         "A forecast needs at least 3 days and 3 everyday expenses this month.",
         "Known so far: ${inr(x.spent)} spent and ${inr(x.unpaid)} still due from EMIs and subscriptions.",
     ), emptyList(), listOf("How much did I spend this month?"))

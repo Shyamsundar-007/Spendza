@@ -25,6 +25,8 @@ data class IntelInput(
     val today: LocalDate,
     /** Budget usage (percent) at which a category is flagged as approaching its limit. */
     val warnPct: Int = 80,
+    /** Ids of transactions recorded by marking a subscription or EMI paid. */
+    val linked: Set<Long> = emptySet(),
 ) {
     val todayDay: Long get() = today.toEpochDay()
     val month: YearMonth get() = YearMonth.from(today)
@@ -162,20 +164,42 @@ object Intelligence {
     }
 
     // ---------- 2 ----------
-    fun prediction(i: IntelInput): Prediction {
+    /** This month's expected spending. Recorded obligations and unpaid dues are added as they are; only other spending is paced. */
+    data class Projection(val total: Long, val spent: Long, val unpaid: Long, val later: Long, val everyday: Long, val paced: Boolean)
+
+    /** The one month-end calculation, shared by the Intelligence screen, Home and the chat. */
+    fun projection(i: IntelInput): Projection {
         val (a, b) = Stats.monthBounds(i.month)
-        val monthTx = i.expenseTx(a, i.todayDay)
-        val spent = monthTx.sumOf { it.amountMinor }
+        val soFar = i.expenseTx(a, i.todayDay)
+        val variable = soFar.filter { !Facts.isObligation(it, i.linked) }
+        val spent = soFar.sumOf { it.amountMinor }
+        val later = i.expenseTx(i.todayDay + 1, b).sumOf { it.amountMinor }
+        val unpaid = ObligationMath.unpaidInMonth(i.subs, i.loans, i.month).total
+        val elapsed = i.today.dayOfMonth
+        val paced = elapsed >= 3 && variable.size >= 3
+        val everyday = variable.sumOf { it.amountMinor }
+        val rest = if (paced) everyday * (i.month.lengthOfMonth() - elapsed) / elapsed else 0L
+        return Projection(spent + rest + later + unpaid, spent, unpaid, later, everyday, paced)
+    }
+
+    fun prediction(i: IntelInput): Prediction {
+        val x = projection(i)
+        val spent = x.spent
         val elapsed = i.today.dayOfMonth
         val dim = i.month.lengthOfMonth()
         val budget = overallBudget(i)
-        if (elapsed < 3 || monthTx.size < 3) {
-            return Prediction(false, spent, elapsed, dim, 0, 0, budget, null, null, "A prediction needs at least 3 days and 3 expenses this month. Keep recording and it will appear.")
+        if (!x.paced) {
+            return Prediction(false, spent, elapsed, dim, 0, 0, budget, null, null, "A prediction needs at least 3 days and 3 everyday expenses this month. Keep recording and it will appear.")
         }
-        val avg = spent / elapsed
-        val projected = spent * dim / elapsed
+        val avg = x.everyday / elapsed
+        val projected = x.total
         val diff = budget?.let { projected - it }
-        val base = "You have spent ${inr(spent)} in $elapsed days, about ${inr(avg)} a day. At that pace, ${inr(avg)} x $dim days comes to ${inr(projected)} by month end."
+        val known = x.unpaid + x.later
+        val base = if (known == 0L && x.everyday == spent) {
+            "You have spent ${inr(spent)} in $elapsed days, about ${inr(avg)} a day. At that pace, ${inr(avg)} x $dim days comes to ${inr(projected)} by month end."
+        } else {
+            "You have spent ${inr(spent)} in $elapsed days. Everyday spending is about ${inr(avg)} a day. Keeping that pace and adding ${inr(known)} still due or already dated comes to ${inr(projected)} by month end. EMIs and subscriptions are not paced."
+        }
         val text = when {
             diff == null -> "$base Set a monthly budget to compare."
             diff > 0 -> "$base That is ${inr(diff)} above your ${inr(budget)} budget, so you are likely to overspend."

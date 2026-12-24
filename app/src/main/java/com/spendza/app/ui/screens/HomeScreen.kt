@@ -5,6 +5,8 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Autorenew
 import com.spendza.app.data.BudgetLevel
 import com.spendza.app.data.IntelInput
+import com.spendza.app.data.LoanEntity
+import com.spendza.app.data.SubscriptionEntity
 import com.spendza.app.data.Intelligence
 
 import androidx.compose.material.icons.outlined.Settings
@@ -204,7 +206,8 @@ private fun SpendInsightCard(insight: SpendInsight, month: YearMonth, modifier: 
 @Composable
 fun HomeScreen(
     txs: List<TransactionEntity>?, cats: List<CategoryEntity>?, budgets: List<BudgetEntity>?, cur: CurrencyInfo,
-    month: YearMonth, onMonth: (YearMonth) -> Unit, onOpenTx: (TransactionEntity) -> Unit,
+    month: YearMonth, onMonth: (YearMonth) -> Unit,
+    subs: List<SubscriptionEntity>?, loans: List<LoanEntity>?, linked: Set<Long>, onOpenTx: (TransactionEntity) -> Unit,
     onSeeAll: () -> Unit, onSeeAnalytics: () -> Unit, onAdd: () -> Unit, onSettings: () -> Unit,
     onIntelligence: () -> Unit, onSubscriptions: () -> Unit, onEmis: () -> Unit,
 ) {
@@ -261,7 +264,9 @@ fun HomeScreen(
 
         // Left to spend, daily limit and one insight (current month only)
         if (month == YearMonth.now()) {
-            val intel = remember(txs, cats, budgets) { IntelInput(txs, cats, budgets, emptyList(), emptyList(), LocalDate.now()) }
+            val intel = remember(txs, cats, budgets, subs, loans, linked) {
+                IntelInput(txs, cats, budgets, subs.orEmpty(), loans.orEmpty(), LocalDate.now(), linked = linked)
+            }
             val daily = remember(intel) { Intelligence.dailyLimit(intel) }
             val insight = remember(intel) {
                 val a = Intelligence.categoryAlerts(intel).firstOrNull { it.level != BudgetLevel.OK || it.onPaceToExceed }
