@@ -29,6 +29,12 @@ class BackupCryptoTest {
         assertArrayEquals(plain, BackupCrypto.decrypt(legacy(), pw))
     }
 
+    @Test fun aShortPasswordFromAnOlderVersionStillOpensItsBackup() {
+        val short = "abc123".toCharArray()
+        assertTrue(short.size < BackupCrypto.MIN_NEW_PASSWORD)
+        assertArrayEquals(plain, BackupCrypto.decrypt(BackupCrypto.encrypt(plain, short), short))
+    }
+
     @Test fun newBackupsUseTheStrongerFormatAndRoundTrip() {
         val b = BackupCrypto.encrypt(plain, pw)
         assertEquals("SPZB2", String(b.copyOfRange(0, 5)))

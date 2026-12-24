@@ -61,6 +61,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
+import com.spendza.app.data.BackupCrypto
 import com.spendza.app.AppViewModel
 import com.spendza.app.data.CategoryEntity
 import com.spendza.app.data.Currencies
@@ -171,7 +172,7 @@ private fun PasswordDialog(
             TextButton(onClick = {
                 when {
                     !confirm && pw.isEmpty() -> error = "Enter the password"
-                    confirm && pw.isNotEmpty() && pw.length < 6 -> error = "Use at least 6 characters"
+                    confirm && pw.isNotEmpty() && pw.length < BackupCrypto.MIN_NEW_PASSWORD -> error = "Use at least ${BackupCrypto.MIN_NEW_PASSWORD} characters"
                     confirm && pw.isNotEmpty() && pw != pw2 -> error = "Passwords don't match"
                     else -> onOk(pw)
                 }

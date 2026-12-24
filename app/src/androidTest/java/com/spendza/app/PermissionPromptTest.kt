@@ -42,7 +42,12 @@ class PermissionPromptTest {
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
             val out = java.io.ByteArrayOutputStream()
             device.dumpWindowHierarchy(out)
-            org.junit.Assert.fail("permission dialog did not appear. UI=" + out.toString().take(2500))
+            val xml = out.toString()
+            fun all(a: String) = Regex("$a=\"([^\"]+)\"").findAll(xml).map { it.groupValues[1] }.distinct().toList()
+            val asked = InstrumentationRegistry.getInstrumentation().targetContext
+                .getSharedPreferences("spendza_reminders", android.content.Context.MODE_PRIVATE).getBoolean("asked", false)
+            val focus = device.executeShellCommand("dumpsys window").lines().filter { "mCurrentFocus" in it }.joinToString { it.trim() }
+            org.junit.Assert.fail("permission dialog did not appear. asked=$asked focus=$focus packages=${all("package")} texts=${all("text")} descriptions=${all("content-desc")}")
         }
         val allow = device.findObject(allowRes) ?: device.findObject(By.text("Allow"))
         assertNotNull("System notification permission dialog did not appear", allow)

@@ -23,6 +23,8 @@ class AssistantChatTest {
 
     private fun ask(question: String): String {
         val before = vm().chat.value.size
+        // Send stays disabled until the data has loaded; a tap before that is ignored.
+        rule.waitForText("Ask about your money", 30_000)
         rule.onNode(hasSetTextAction()).performTextInput(question)
         rule.onNodeWithContentDescription("Send").performClick()
         rule.waitUntil(20_000) { vm().chat.value.size >= before + 2 }

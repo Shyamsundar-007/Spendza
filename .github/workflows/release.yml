@@ -132,6 +132,13 @@ jobs:
           name: Spendza-release
           path: dist/*
 
+      - name: Refuse to overwrite an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.0-build-${VERSION_CODE}"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::Release $TAG already exists; signed releases are never replaced"; exit 1; fi
+
       - name: Publish release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -141,6 +148,7 @@ jobs:
           body_path: release-notes.md
           prerelease: false
           make_latest: true
+          overwrite_files: false
           files: |
             dist/Spendza-release.apk
             dist/Spendza-release.aab

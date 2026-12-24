@@ -266,6 +266,8 @@ object BackupCrypto {
     private const val IV = 12
     private const val ITER_V1 = 150_000
     private const val ITER = 600_000
+    /** For new backups only. Existing files open with whatever password they were made with. */
+    const val MIN_NEW_PASSWORD = 8
 
     private fun hasMagic(b: ByteArray, m: ByteArray) = b.size > m.size && b.copyOfRange(0, m.size).contentEquals(m)
 
