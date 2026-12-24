@@ -328,7 +328,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun backup(uri: Uri, password: String?) = guarded("Backup failed") {
         if (password == null) error("Backup was interrupted. Please start it again.")
         val bytes = withContext(Dispatchers.Default) {
-            val json = repo.backupJson().toByteArray(Charsets.UTF_8)
+            val text = repo.backupJson()
+            // Never report success for a backup that restore would reject.
+            try { BackupCodec.decode(text) } catch (e: IllegalArgumentException) { error("Backup not saved: ${e.message}") }
+            val json = text.toByteArray(Charsets.UTF_8)
             if (password.isEmpty()) json else BackupCrypto.encrypt(json, password.toCharArray())
         }
         // Never produce a file that restore would refuse to open.

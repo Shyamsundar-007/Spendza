@@ -118,8 +118,14 @@ object BackupCodec {
 
     /** Parses and fully validates a backup. Throws IllegalArgumentException with a readable message. */
     fun decode(json: String): BackupData {
+        val text = json.removePrefix("\uFEFF").trimStart()
+        require(text.isNotEmpty()) { "That file is empty" }
+        require(!text.startsWith("Date,Type,Category")) { "That is a CSV export, not a backup. Choose the .spzb file" }
+        require(text.startsWith("{")) { "That is not a Spendza backup. Choose the .spzb file" }
+        // Named in the error so a rejected file can be diagnosed. Never includes any of the data.
+        var part = "file structure"
         try {
-            val o = JSONObject(json)
+            val o = JSONObject(text)
             require(o.optString("app") == "Spendza") { "This is not a Spendza backup" }
             require(o.optInt("version", 0) in 1..3) { "Unsupported backup version" }
 
@@ -130,6 +136,7 @@ object BackupCodec {
             fun <T> unique(list: List<T>, key: (T) -> Any) =
                 require(list.map(key).toSet().size == list.size) { "Backup has duplicate records" }
 
+            part = "categories"
             val cats = LegacyNames.normalize(o.getJSONArray("categories").mapObjs {
                 CategoryEntity(
                     id = it.getLong("id"), name = it.getString("name"), iconKey = it.getString("icon"),
@@ -140,6 +147,7 @@ object BackupCodec {
             val ids = cats.map { it.id }.toSet()
             require(ids.size == cats.size) { "Backup has duplicate categories" }
 
+            part = "transactions"
             val txs = o.getJSONArray("transactions").mapObjs {
                 val amount = it.getLong("amount")
                 require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid amount" }
@@ -153,6 +161,7 @@ object BackupCodec {
                     isSample = it.optBoolean("sample"),
                 )
             }
+            part = "budgets"
             val buds = o.getJSONArray("budgets").mapObjs {
                 val amount = it.getLong("amount")
                 require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid budget" }
@@ -160,6 +169,7 @@ object BackupCodec {
                 require(cid == OVERALL_BUDGET_ID || cid in ids) { "Backup references a missing category" }
                 BudgetEntity(cid, amount)
             }
+            part = "recurring entries"
             val recs = o.getJSONArray("recurring").mapObjs {
                 val amount = it.getLong("amount")
                 require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid recurring amount" }
@@ -180,6 +190,7 @@ object BackupCodec {
             fun JSONObject.list(name: String): JSONArray = optJSONArray(name) ?: JSONArray()
             fun JSONObject.longOrNull(k: String): Long? = if (isNull(k)) null else getLong(k)
 
+            part = "subscriptions"
             val subs = o.list("subscriptions").mapObjs {
                 val amount = it.getLong("amount")
                 require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid subscription amount" }
@@ -195,6 +206,7 @@ object BackupCodec {
             }
             val subIds = subs.map { it.id }.toSet()
             require(subIds.size == subs.size) { "Backup has duplicate subscriptions" }
+            part = "subscription payments"
             val subPays = o.list("subscriptionPayments").mapObjs {
                 val amount = it.getLong("amount")
                 require(amount in 1..Money.MAX_MINOR) { "Backup contains an invalid subscription payment" }
@@ -207,6 +219,7 @@ object BackupCodec {
             }
             require(subPays.map { it.subscriptionId to it.dueEpochDay }.toSet().size == subPays.size) { "Backup has duplicate subscription payments" }
 
+            part = "loans"
             val loans = o.list("loans").mapObjs {
                 val emi = it.getLong("emi")
                 val original = it.getLong("original")
@@ -229,6 +242,7 @@ object BackupCodec {
             }
             val loanIds = loans.map { it.id }.toSet()
             require(loanIds.size == loans.size) { "Backup has duplicate loans" }
+            part = "loan payments"
             val loanPays = o.list("loanPayments").mapObjs {
                 val lid = it.getLong("loanId")
                 require(lid in loanIds) { "Backup has a payment for a missing loan" }
@@ -252,7 +266,7 @@ object BackupCodec {
         } catch (e: IllegalArgumentException) {
             throw e
         } catch (e: Exception) {
-            throw IllegalArgumentException("The backup file is damaged")
+            throw IllegalArgumentException("The backup file is damaged (problem in $part)")
         }
     }
 }
