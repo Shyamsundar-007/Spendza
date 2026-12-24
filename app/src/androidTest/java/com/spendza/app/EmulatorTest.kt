@@ -222,5 +222,14 @@ class EmulatorTest {
         rule.waitUntil(15_000) { csv.exists() && csv.length() > 0 }
         val text = csv.readText()
         assertTrue(text.contains("Emulator coffee") && text.contains("Netflix") && text.contains("Bike loan"))
+
+        // The exported CSV is accepted by Restore, and importing over the same data adds nothing.
+        val before = runBlocking { db.transactionDao().getAll() }.size
+        onMain { vm.restoreFrom(Uri.fromFile(csv), null) }
+        rule.waitUntil(15_000) { vm.csvImport.value != null }
+        onMain { vm.confirmCsvImport() }
+        rule.waitUntil(15_000) { vm.csvImport.value == null }
+        Thread.sleep(2_000)
+        assertEquals(before, runBlocking { db.transactionDao().getAll() }.size)
     }
 }

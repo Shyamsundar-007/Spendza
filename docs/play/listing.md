@@ -12,7 +12,7 @@ Spendza keeps track of your money on your own phone. It works fully offline: no 
 - Track subscriptions and EMIs or loans, with due reminders
 - See analytics, forecasts and savings tips worked out on the device
 - Ask the built-in rule-based assistant about your numbers (English)
-- App lock, CSV export and password-protected backups
+- App lock, CSV export and import, and password-protected backups
 
 Indian Rupees only.
 

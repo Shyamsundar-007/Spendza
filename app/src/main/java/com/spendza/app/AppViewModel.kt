@@ -56,6 +56,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Restore flow state: password prompt, then a confirmation before anything is replaced. */
     val restorePasswordFor = MutableStateFlow<Uri?>(null)
     val restoreConfirm = MutableStateFlow<BackupData?>(null)
+    val csvImport = MutableStateFlow<CsvData?>(null)
 
     init {
         viewModelScope.launch {
@@ -348,8 +349,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try { withContext(Dispatchers.Default) { BackupCrypto.decrypt(bytes, password.toCharArray()) } }
             catch (e: java.security.GeneralSecurityException) { fail("Wrong password or damaged file"); return@guarded }
         } else bytes
+        val text = String(plain, Charsets.UTF_8)
+        if (CsvImport.looksLikeCsv(text)) {
+            csvImport.value = try { withContext(Dispatchers.Default) { CsvImport.parse(text) } }
+            catch (e: IllegalArgumentException) { fail(e.message ?: "Invalid CSV"); return@guarded }
+            return@guarded
+        }
         restoreConfirm.value = try {
-            withContext(Dispatchers.Default) { BackupCodec.decode(String(plain, Charsets.UTF_8)) }
+            withContext(Dispatchers.Default) { BackupCodec.decode(text) }
         } catch (e: IllegalArgumentException) {
             fail(e.message?.takeIf { it.isNotBlank() } ?: "That is not a valid Spendza backup"); return@guarded
         } catch (e: org.json.JSONException) {
@@ -365,5 +372,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ok("Backup restored")
     }
 
-    fun cancelRestore() { restoreConfirm.value = null; restorePasswordFor.value = null }
+    fun confirmCsvImport() = guarded("Import failed") {
+        val data = csvImport.value ?: return@guarded
+        csvImport.value = null
+        val n = repo.importCsv(data)
+        remind()
+        ok("Added ${n.transactions} transactions, ${n.subscriptions} subscriptions, ${n.loans} EMIs. Skipped ${n.skipped} already there")
+    }
+
+    fun cancelRestore() { restoreConfirm.value = null; restorePasswordFor.value = null; csvImport.value = null }
 }

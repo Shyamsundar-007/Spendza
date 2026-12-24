@@ -204,6 +204,7 @@ fun SettingsScreen(
     var privacy by rememberSaveable { mutableStateOf(false) }
     val restorePwFor by vm.restorePasswordFor.collectAsState()
     val restoreConfirm by vm.restoreConfirm.collectAsState()
+    val csvImport by vm.csvImport.collectAsState()
 
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) vm.exportCsv(uri)
@@ -254,11 +255,11 @@ fun SettingsScreen(
 
         Column(Modifier.enter(2)) {
             Group("Your data") {
-                SettingRow(Icons.Outlined.Download, "Export to CSV", "Transactions, subscriptions and EMIs, opens in any spreadsheet", { csvLauncher.launch("spendza-export-${LocalDate.now()}.csv") })
+                SettingRow(Icons.Outlined.Download, "Export to CSV", "For spreadsheets. Not a full backup", { csvLauncher.launch("spendza-export-${LocalDate.now()}.csv") })
                 HorizontalDivider(color = c.border)
-                SettingRow(Icons.Outlined.Backup, "Back up", "Save everything to a file, optionally password protected", { backupDialog = true })
+                SettingRow(Icons.Outlined.Backup, "Back up", "Full backup (.spzb) of everything, optional password", { backupDialog = true })
                 HorizontalDivider(color = c.border)
-                SettingRow(Icons.Outlined.Restore, "Restore from backup", "Replaces the data currently in the app", { restoreLauncher.launch(arrayOf("*/*")) })
+                SettingRow(Icons.Outlined.Restore, "Restore from backup", "Open a .spzb backup, or add entries from a Spendza CSV", { restoreLauncher.launch(arrayOf("*/*")) })
                 if (hasSamples) {
                     HorizontalDivider(color = c.border)
                     SettingRow(Icons.Outlined.CleaningServices, "Remove sample data", "Deletes only transactions flagged as demo data by an earlier version", { vm.removeSample() })
@@ -303,6 +304,21 @@ fun SettingsScreen(
             confirm = false, okLabel = "Unlock",
             onOk = { pw -> vm.restorePasswordFor.value = null; vm.restoreFrom(uri, pw) },
             onDismiss = { vm.cancelRestore() },
+        )
+    }
+
+    csvImport?.let { data ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelRestore() }, containerColor = c.surface,
+            title = { Text("Import from CSV?", style = MaterialTheme.typography.headlineSmall, color = c.ink) },
+            text = {
+                Text(
+                    "This file has ${data.transactions.size} transactions, ${data.subscriptions.size} subscriptions and ${data.loans.size} EMIs. They will be added to what is already here; nothing is deleted. A CSV has no budgets, repeating rules, payment history or settings.",
+                    style = MaterialTheme.typography.bodyMedium, color = c.inkMuted,
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.confirmCsvImport() }) { Text("Import", color = c.brand) } },
+            dismissButton = { TextButton(onClick = { vm.cancelRestore() }) { Text("Cancel", color = c.inkMuted) } },
         )
     }
 

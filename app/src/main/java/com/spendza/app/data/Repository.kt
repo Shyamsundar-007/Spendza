@@ -127,6 +127,8 @@ class Repository(private val db: AppDatabase) {
         return sb.toString()
     }
 
+    suspend fun importCsv(data: CsvData): CsvResult = CsvImport.merge(db, data)
+
     suspend fun backupJson(): String = db.withTransaction {
         BackupCodec.encode(
             BackupData(
