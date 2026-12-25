@@ -78,8 +78,8 @@ You can also build locally with environment variables `SPENDZA_KEYSTORE_FILE`, `
 
 ## Verification status
 
-- **CI unit and Robolectric tests** (every push): money, schedule and date boundaries, loan math and debt planner, repository and payments, migration, reminder logic, Intelligence (including a 30,000-transaction history), Assistant, backup and encryption, restore idempotence, invalid input and the app-lock policy. The CI also checks the package id, that there is no INTERNET permission, that the release is not debuggable, and the APK build.
-- **Emulator tests** (every push, Android 14 x86_64 emulator on GitHub Actions, `.github/workflows/emulator.yml`): every tab and Settings, seeded data on the Subscriptions, EMI and Transactions screens, Add Expense form validation and save, Intelligence and Assistant, the system notification-permission dialog, notifications posted once and not repeated, backup, restore and CSV through real files (including a wrong password), duplicate-save protection, data persisting after the process is killed, the daily alarm being registered and re-registered after a reboot, the app-lock fallback and secure-window flag, and a smoke run of the minified release build.
+- **CI unit and Robolectric tests** (every push to main): money, schedule and date boundaries, loan math and debt planner, repository and payments, migration, reminder logic, Intelligence (including a 30,000-transaction history), Assistant, backup and encryption, restore idempotence, invalid input and the app-lock policy. The CI also checks the package id, that there is no INTERNET permission, that the release is not debuggable, and the APK build.
+- **Emulator tests** (every push, Android 14 and 16 x86_64 emulators on GitHub Actions, `.github/workflows/emulator.yml`): every tab and Settings, seeded data on the Subscriptions, EMI and Transactions screens, Add Expense form validation and save, Intelligence and Assistant, the system notification-permission dialog, notifications posted once and not repeated, backup, restore and CSV through real files (including a wrong password), duplicate-save protection, data persisting after the process is killed, the daily alarm being registered and re-registered after a reboot, the app-lock fallback and secure-window flag, and a smoke run of the minified release build.
 - **Never tested on a physical device:** real biometrics, the on-screen keyboard, the Android file-picker screens, a real 09:00 notification, battery-saver and manufacturer background limits, and other screen sizes. Emulator results are not a substitute for these.
 
 ## Known limitations
@@ -88,7 +88,7 @@ You can also build locally with environment variables `SPENDZA_KEYSTORE_FILE`, `
 - Extra-payment scenarios apply only to monthly-frequency loans.
 - The Assistant answers only its fixed topics.
 - Budgets are one monthly limit per category, not different limits per month.
-- Only the debug APK is signed; there is no release keystore.
+- There is no permanent release keystore yet: see [RELEASE_GUIDE.md](RELEASE_GUIDE.md).
 - The original logo PNG is not in the repo, only compact WebP versions. The launcher icon background is transparent, so some launchers draw their own backdrop.
 - Backups are only as private as the file location you choose; use the password option for encryption.
 - Fonts are the system serif and sans (nothing bundled).

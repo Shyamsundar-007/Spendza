@@ -53,7 +53,7 @@ elif a[:2] == ["run", "download"]:
     android = sorted(glob.glob(os.path.join(sdk, "platforms", "*", "android.jar")))[-1]
     ks = os.path.join(R, "home", "SpendzaSigning", "spendza-release.jks")
     apk, aab, manifest = (os.path.join(R, n) for n in ("d.apk", "d.aab", "AndroidManifest.xml"))
-    open(manifest, "w").write('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.spendza.app"/>')
+    open(manifest, "w").write('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.spendza.app"><uses-sdk android:minSdkVersion="26"/></manifest>')
     quiet = subprocess.DEVNULL
     subprocess.check_call([os.path.join(bt, "aapt2.exe"), "link", "-I", android, "--manifest", manifest, "-o", apk], stdout=quiet)
     subprocess.check_call(["java", "-jar", jar, "sign", "--ks", ks, "--ks-pass", "pass:throwaway-pass-123",
