@@ -25,7 +25,7 @@ elif a[:2] == ["secret", "list"]:
     for name, _ in listing("secret"):
         print(name + "\t2026-01-01")
 elif a[:2] == ["secret", "set"]:
-    open(path("secret", a[2]), "w").write(sys.stdin.read())
+    open(path("secret", a[2]), "wb").write(sys.stdin.buffer.read())
 elif a[:2] == ["secret", "delete"]:
     os.remove(path("secret", a[2]))
 elif a[:2] == ["variable", "list"]:

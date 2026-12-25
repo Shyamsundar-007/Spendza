@@ -52,6 +52,14 @@ class PermissionPromptTest {
         val allow = device.findObject(allowRes) ?: device.findObject(By.text("Allow"))
         assertNotNull("System notification permission dialog did not appear", allow)
         allow.click()
-        rule.waitUntil(15_000) { granted() }
+        // The system dialog can ignore a tap that arrives while it is still animating in: tap again while it is shown.
+        var lastTap = System.currentTimeMillis()
+        rule.waitUntil(15_000) {
+            if (!granted() && System.currentTimeMillis() - lastTap > 2_000) {
+                (device.findObject(allowRes) ?: device.findObject(By.text("Allow")))?.click()
+                lastTap = System.currentTimeMillis()
+            }
+            granted()
+        }
     }
 }

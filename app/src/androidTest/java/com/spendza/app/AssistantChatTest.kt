@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,8 +27,15 @@ class AssistantChatTest {
         // Send stays disabled until the data has loaded; a tap before that is ignored.
         rule.waitForText("Ask about your money", 30_000)
         rule.onNode(hasSetTextAction()).performTextInput(question)
+        // The keyboard slides up outside Compose's clock and moves the Send button; close it so the tap cannot miss.
+        Espresso.closeSoftKeyboard()
+        rule.waitForIdle()
         rule.onNodeWithContentDescription("Send").performClick()
-        rule.waitUntil(20_000) { vm().chat.value.size >= before + 2 }
+        try {
+            rule.waitUntil(20_000) { vm().chat.value.size >= before + 2 }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("no reply to '$question': before=$before now=${vm().chat.value.size} screen=${rule.screenDump()}", e)
+        }
         rule.waitForIdle()
         return vm().chat.value.last().reply!!.title
     }

@@ -111,7 +111,11 @@ function Set-GhSecret([string]$Name, [string]$Value) {
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
+    # Windows PowerShell can put a hidden byte-order mark in front of piped input, which would corrupt the secret.
+    $oldEncoding = $null
+    try { $oldEncoding = [Console]::InputEncoding; [Console]::InputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false } catch { }
+    try { $p = [System.Diagnostics.Process]::Start($psi) }
+    finally { if ($oldEncoding) { try { [Console]::InputEncoding = $oldEncoding } catch { } } }
     $p.StandardInput.Write($Value)
     $p.StandardInput.Close()
     $p.WaitForExit()

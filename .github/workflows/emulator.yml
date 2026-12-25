@@ -75,6 +75,8 @@ jobs:
       - name: Build main (old) and this commit (new) with the same debug key
         run: |
           git worktree add ../base 34f882ffd33a864f0278ba127def75ed462f8f9b  # last pre-audit build (debug-build-42)
+          # The old build's tests are only used to seed data; give them today's launch helper, which has no startup race.
+          cp app/src/androidTest/java/com/spendza/app/TestSupport.kt ../base/app/src/androidTest/java/com/spendza/app/
           (cd ../base && SPENDZA_VERSION_CODE=1 ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest)
           mkdir old && cp ../base/app/build/outputs/apk/debug/app-debug.apk ../base/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk old/
           SPENDZA_VERSION_CODE=100000 ./gradlew --no-daemon assembleDebug

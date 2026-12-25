@@ -17,6 +17,8 @@ Check 'fingerprint recorded' (Test-Path "$r\variable_SPENDZA_CERT_SHA256")
 Check 'backup copy made' (Test-Path "$r\backup\spendza-release.jks")
 Check 'upload deleted' ($c -match '-X DELETE repos/.*/artifacts/7')
 Check 'one-time key deleted' (-not (Test-Path "$r\secret_SPENDZA_ARTIFACT_KEY"))
+$pwBytes = [IO.File]::ReadAllBytes("$r\secret_SPENDZA_KEYSTORE_PASSWORD")
+Check 'secrets arrive without a byte-order mark or newline' ([Text.Encoding]::ASCII.GetString($pwBytes) -ceq 'throwaway-pass-123')
 Check 'password never printed' ($o -notmatch 'throwaway-pass-123' -and $c -notmatch 'throwaway-pass-123')
 
 $before = KeyHash $r

@@ -17,5 +17,7 @@ function Read-Host {
     }
     return $v
 }
+# Reproduce the worst case: a console whose input encoding would add a byte-order mark to piped secrets.
+try { [Console]::InputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 & $Script
 exit $LASTEXITCODE
