@@ -254,7 +254,7 @@ try {
     $deadline = (Get-Date).AddMinutes(35)
     $noRunSince = Get-Date
     while ($true) {
-        $json = Run { & $script:Gh run list --repo $Repo --workflow emulator.yml --commit $head --json databaseId,status,conclusion 2>&1 } | Out-String
+        $json = Run { & $script:Gh run list --repo $Repo --workflow emulator.yml --commit $head --json 'databaseId,status,conclusion' 2>&1 } | Out-String
         $runs = @()
         try { $parsed = $json | ConvertFrom-Json; if ($parsed) { $runs = @($parsed) } } catch { }
         $good = @($runs | Where-Object { $_.conclusion -eq 'success' })
@@ -282,12 +282,12 @@ try {
     $runId = $null
     for ($i = 0; $i -lt 15 -and -not $runId; $i++) {
         Start-Sleep -Seconds 6
-        $json = Run { & $script:Gh run list --repo $Repo --workflow release.yml --limit 5 --json databaseId,createdAt 2>&1 } | Out-String
+        $json = Run { & $script:Gh run list --repo $Repo --workflow release.yml --limit 5 --json 'databaseId,createdAt' 2>&1 } | Out-String
         try {
-            foreach ($r in @($json | ConvertFrom-Json)) { if (([datetime]$r.createdAt).ToUniversalTime() -ge $start) { $runId = $r.databaseId; break } }
+            $parsed = $json | ConvertFrom-Json; foreach ($r in @($parsed)) { if (([datetime]$r.createdAt).ToUniversalTime() -ge $start) { $runId = $r.databaseId; break } }
         } catch { }
     }
-    if (-not $runId) { Fail 'The Release run did not appear. Check https://github.com/' + $Repo + '/actions' }
+    if (-not $runId) { Fail "The Release run did not appear. Check https://github.com/$Repo/actions" }
     Write-Host "Release run: https://github.com/$Repo/actions/runs/$runId"
     & $script:Gh run watch $runId --repo $Repo --exit-status
     if ($LASTEXITCODE -ne 0) {
@@ -315,7 +315,9 @@ try {
     $aabCert = Run { & $script:Keytool -printcert -jarfile $aab 2>&1 } | Out-String
     if ($aabCert -notmatch [regex]::Escape($fp)) { Fail 'The AAB is not signed with your keystore certificate.' }
     Ok 'AAB is signed with YOUR keystore certificate'
-    $ids = @(Run { & $script:Gh api "repos/$Repo/actions/runs/$runId/artifacts" --jq '.artifacts[] | select(.name=="Spendza-release") | .id' 2>$null })
+    $listJson = Run { & $script:Gh api "repos/$Repo/actions/runs/$runId/artifacts" 2>$null } | Out-String
+    $ids = @()
+    try { $ids = @(($listJson | ConvertFrom-Json).artifacts | Where-Object { $_.name -eq 'Spendza-release' } | ForEach-Object { $_.id }) } catch { }
     $deleted = $ids.Count -gt 0
     foreach ($id in $ids) {
         Run { & $script:Gh api -X DELETE "repos/$Repo/actions/artifacts/$id" 2>&1 } | Out-Null

@@ -55,7 +55,7 @@ The APK is written to `app/build/outputs/apk/debug/`.
 
 Signed releases are built by the manual **Release** workflow, with a keystore that only you hold. No keystore or password is ever stored in this repository.
 
-On Windows, `scripts/setup-release.ps1` automates all of this (keystore, backup, secrets, release and verification) and prompts only for passwords and the GitHub login. The manual steps are:
+On Windows, `scripts/setup-release.ps1` automates all of this (keystore, backup, secrets, a build-only signed APK and AAB, and verification; it publishes nothing) and prompts only for passwords and the GitHub login. The manual steps are:
 
 **One-time setup**
 
@@ -68,7 +68,7 @@ On Windows, `scripts/setup-release.ps1` automates all of this (keystore, backup,
 
 **Publishing a release**
 
-Make sure the latest commit has a green *Emulator tests* run, then open Actions > Release > Run workflow. It checks the secrets and keystore, runs the unit tests, builds the minified release, verifies the package id, version, permissions and that the signature matches your key, and publishes `Spendza-release.apk` with a SHA-256 checksum under Releases.
+Make sure the latest commit has a green *Emulator tests* run, then open Actions > Release > Run workflow. It checks the secrets and keystore, runs the unit tests, builds the minified release, verifies the package id, version, permissions and that the signature matches your key, and uploads the signed APK and AAB as a one-day build artifact. It creates a public GitHub Release only if you tick **publish**. The repository is public, so signed-in GitHub users can download the artifact until it is deleted.
 
 **Updating safely**
 
