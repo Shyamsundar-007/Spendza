@@ -75,18 +75,30 @@ function Find-Gh {
     return $null
 }
 
-# Opens the file written by scripts/package-release.py (openssl enc, AES-256-CBC, PBKDF2-SHA256).
+# Opens the file written by scripts/package-release.py. Encrypt-then-MAC: the HMAC over the whole file is checked
+# first, and nothing is decrypted or written unless it matches.
 function Unprotect-File([string]$InFile, [string]$OutFile, [string]$Pass) {
     $bytes = [IO.File]::ReadAllBytes($InFile)
+    $bad = 'The release package failed authentication: damaged, altered, or wrong key.'
+    if ($bytes.Length -lt 68 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne 'SPZ1') { throw $bad }
+    $passBytes = [Text.Encoding]::UTF8.GetBytes($Pass)
+    $macKey = (New-Object System.Security.Cryptography.HMACSHA256 -ArgumentList (, $passBytes)).ComputeHash([Text.Encoding]::ASCII.GetBytes('spendza-artifact-mac-v1'))
+    $bodyLength = $bytes.Length - 32
+    $expected = (New-Object System.Security.Cryptography.HMACSHA256 -ArgumentList (, $macKey)).ComputeHash($bytes, 0, $bodyLength)
+    $difference = 0
+    for ($i = 0; $i -lt 32; $i++) { $difference = $difference -bor ($expected[$i] -bxor $bytes[$bodyLength + $i]) }
+    if ($difference -ne 0) { throw $bad }
+
+    # "SPZ1", then openssl's "Salted__", 8 bytes of salt and the ciphertext.
     $salt = New-Object byte[] 8
-    [Array]::Copy($bytes, 8, $salt, 0, 8)
-    $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes -ArgumentList ([Text.Encoding]::UTF8.GetBytes($Pass)), $salt, 100000, ([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    [Array]::Copy($bytes, 12, $salt, 0, 8)
+    $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes -ArgumentList $passBytes, $salt, 100000, ([System.Security.Cryptography.HashAlgorithmName]::SHA256)
     $key = $kdf.GetBytes(32)
     $iv = $kdf.GetBytes(16)
     $aes = [System.Security.Cryptography.Aes]::Create()
     $aes.Key = $key
     $aes.IV = $iv
-    $plain = $aes.CreateDecryptor().TransformFinalBlock($bytes, 16, $bytes.Length - 16)
+    $plain = $aes.CreateDecryptor().TransformFinalBlock($bytes, 20, $bodyLength - 20)
     [IO.File]::WriteAllBytes($OutFile, $plain)
 }
 
@@ -340,7 +352,11 @@ try {
     if ($LASTEXITCODE -ne 0) { Fail "Download failed. Run this script again." }
     $enc = Join-Path $dl 'Spendza-release.enc'
     $zip = Join-Path $dl 'Spendza-release.zip'
-    Unprotect-File $enc $zip $oneTime
+    try { Unprotect-File $enc $zip $oneTime }
+    catch {
+        Remove-Item $enc -Force -ErrorAction SilentlyContinue
+        Fail "$($_.Exception.Message) Nothing was extracted. Run this script again."
+    }
     Expand-Archive -Path $zip -DestinationPath $dl -Force
     Remove-Item $zip, $enc -Force
     $apk = Join-Path $dl 'Spendza-release.apk'

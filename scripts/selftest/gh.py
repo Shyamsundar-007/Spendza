@@ -64,3 +64,7 @@ elif a[:2] == ["run", "download"]:
     env = dict(os.environ, SPENDZA_ARTIFACT_KEY=open(path("secret", "SPENDZA_ARTIFACT_KEY")).read())
     out = os.path.join(a[a.index("--dir") + 1], "Spendza-release.enc")
     subprocess.check_call([sys.executable, "scripts/package-release.py", apk, aab, jar, out], env=env)
+    if os.environ.get("FAKE_TAMPER"):
+        data = bytearray(open(out, "rb").read())
+        data[len(data) // 2] ^= 1
+        open(out, "wb").write(bytes(data))

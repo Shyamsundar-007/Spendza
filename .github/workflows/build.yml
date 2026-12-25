@@ -112,7 +112,7 @@ jobs:
           export SPENDZA_ARTIFACT_KEY=$(openssl rand -hex 32)
           SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/lib/apksigner.jar | sort -V | tail -1)
           python3 scripts/package-release.py "$APK" "$AAB" "$SIGNER" "$RUNNER_TEMP/r.enc"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -md sha256 -pass env:SPENDZA_ARTIFACT_KEY -in "$RUNNER_TEMP/r.enc" -out "$RUNNER_TEMP/r.zip"
+          python3 scripts/package-release.py --open "$RUNNER_TEMP/r.enc" "$RUNNER_TEMP/r.zip"
           unzip -q "$RUNNER_TEMP/r.zip" -d "$RUNNER_TEMP/r"
           cmp "$APK" "$RUNNER_TEMP/r/Spendza-release.apk"
           cmp "$AAB" "$RUNNER_TEMP/r/Spendza-release.aab"
@@ -159,6 +159,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Artifact authentication tests
+        run: python scripts/selftest/test_package.py
       - name: Run setup-release.ps1 on Windows PowerShell 5.1 (fake GitHub CLI, throwaway keys)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\selftest\test.ps1

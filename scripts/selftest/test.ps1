@@ -49,4 +49,41 @@ Check 'different backup is not overwritten' (((Get-Content "$r\backup\spendza-re
 Set-Content "$env:RUNNER_TEMP\old.yml" 'uses: softprops/action-gh-release'; $env:REL_YML = "$env:RUNNER_TEMP\old.yml"
 $r = Root 'oldwf'; $o = Go $r; $c = Calls $r
 Check 'refuses a publishing workflow' ($c -notmatch 'workflow run')
+Remove-Item Env:REL_YML
+$env:FAKE_TAMPER = '1'; $r = Root 'tamper'; $o = Go $r; $c = Calls $r; Remove-Item Env:FAKE_TAMPER
+$out = "$r\home\Downloads\Spendza-signed-2"
+Check 'tampered download is rejected' ($o -match 'failed authentication' -and $o -notmatch 'Nothing was published')
+Check 'nothing extracted from a tampered download' (@(Get-ChildItem $out -ErrorAction SilentlyContinue).Count -eq 0)
+Check 'upload and one-time key removed after rejection' ($c -match '-X DELETE' -and -not (Test-Path "$r\secret_SPENDZA_ARTIFACT_KEY"))
+
+# The script's own decrypt function against files made by package-release.py.
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Unprotect-File' }, $true)
+Invoke-Expression $fn.Extent.Text
+$d = Join-Path $env:RUNNER_TEMP 'unit'; New-Item -ItemType Directory -Force $d | Out-Null
+$key = 'k' * 64
+foreach ($f in 'a.apk', 'a.aab', 'signer.jar') { Set-Content "$d\$f" "content of $f" }
+$env:SPENDZA_ARTIFACT_KEY = $key
+& python scripts/package-release.py "$d\a.apk" "$d\a.aab" "$d\signer.jar" "$d\good.enc"
+$good = [IO.File]::ReadAllBytes("$d\good.enc")
+function Rejects($name, [byte[]]$data, $pass = $key) {
+    [IO.File]::WriteAllBytes("$d\case.enc", $data)
+    Remove-Item "$d\case.zip" -ErrorAction SilentlyContinue
+    $threw = $false
+    try { Unprotect-File "$d\case.enc" "$d\case.zip" $pass } catch { $threw = "$_" -match 'failed authentication' }
+    Check "rejects $name and writes nothing" ($threw -and -not (Test-Path "$d\case.zip"))
+}
+function Flip($i) { $x = [byte[]]$good.Clone(); $x[$i] = $x[$i] -bxor 1; return , $x }
+Unprotect-File "$d\good.enc" "$d\good.zip" $key
+Expand-Archive "$d\good.zip" "$d\out" -Force
+Check 'valid package opens with identical files' ((Get-FileHash "$d\out\Spendza-release.apk").Hash -eq (Get-FileHash "$d\a.apk").Hash -and (Get-FileHash "$d\out\Spendza-release.aab").Hash -eq (Get-FileHash "$d\a.aab").Hash)
+Rejects 'a changed header' (Flip 0)
+Rejects 'a changed salt' (Flip 13)
+Rejects 'changed ciphertext' (Flip 40)
+Rejects 'a changed tag' (Flip ($good.Length - 1))
+Rejects 'a truncated file' ([byte[]]$good[0..($good.Length - 2)])
+Rejects 'appended bytes' ([byte[]]($good + [byte]0))
+Rejects 'an empty file' (New-Object byte[] 0)
+Rejects 'the old unauthenticated format' ([byte[]]$good[4..($good.Length - 33)])
+Rejects 'the wrong key' $good ('w' * 64)
 exit $script:bad
