@@ -7,8 +7,13 @@
   2. Creates your permanent release keystore, or reuses an existing one. It never creates a second key.
   3. Makes you copy the keystore to a second location and verifies the copy.
   4. Stores the four GitHub Actions secrets without ever printing them.
-  5. Waits for the emulator tests on the exact commit to be released, triggers the Release workflow,
-     watches it, then downloads Spendza-release.apk and verifies it.
+  5. Waits for the emulator tests on the exact commit, then asks before building.
+  6. Runs the Release workflow in build-only mode (nothing is published).
+  7. Downloads the signed APK and AAB, verifies them and deletes the temporary copy on GitHub.
+
+  Nothing is published: no GitHub Release is created and nothing is sent to Google Play.
+  Because the repository is public, a signed-in GitHub user could download the temporary build
+  files during the few minutes before this script deletes them.
 
   Passwords are typed into hidden prompts. Nothing secret is printed or logged, and the only secret file written to
   disk is the keystore itself, which is refused if it would end up inside a git repository.
@@ -78,7 +83,8 @@ function Find-SdkTool([string[]]$Names) {
 }
 
 function Inside-GitRepo([string]$Path) {
-    $d = Split-Path -Parent (Resolve-Path $Path).Path
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer) { $d = $item.FullName } else { $d = $item.DirectoryName }
     while ($d) {
         if (Test-Path (Join-Path $d '.git')) { return $true }
         $parent = Split-Path -Parent $d
@@ -168,7 +174,14 @@ try {
             if ($a) { $Alias = $a }
         }
     }
-    if (Inside-GitRepo $(if (Test-Path $ks) { $ks } else { $KeystoreDir })) { Fail 'The keystore location is inside a git repository. Choose a folder outside any repo.' }
+    if (-not $existing) {
+        # Never create a second key: if signing secrets already exist, the original keystore is needed.
+        $have = Run { & $script:Gh secret list --repo $Repo 2>&1 } | Out-String
+        if ($LASTEXITCODE -ne 0) { Fail 'Could not read the repository secrets, so it is not safe to create a key.' }
+        if ($have -match 'SPENDZA_KEYSTORE_BASE64') { Fail "A signing key is already stored on GitHub. Restore your backup of spendza-release.jks to $KeystoreDir and run this again. No new key was created." }
+        New-Item -ItemType Directory -Force -Path $KeystoreDir | Out-Null
+    }
+    if (Inside-GitRepo $(if (Test-Path $ks) { $ks } else { Join-Path $KeystoreDir '.' })) { Fail 'The keystore location is inside a git repository. Choose a folder outside any repo.' }
 
     if ($existing) {
         Need 'Type the password of that keystore (hidden).'
@@ -182,7 +195,6 @@ try {
         if (-not $fp) { Fail 'Could not open the keystore with that password and alias.' }
         Ok 'Existing keystore opened successfully'
     } else {
-        New-Item -ItemType Directory -Force -Path $KeystoreDir | Out-Null
         Need 'Choose a strong keystore password (hidden, at least 12 characters). You will need it for every future update. Store it in a password manager.'
         while ($true) {
             $a1 = ConvertTo-Plain (Read-Host 'Choose keystore password' -AsSecureString)
@@ -213,6 +225,9 @@ try {
         break
     }
     $copy = Join-Path $b (Split-Path $ks -Leaf)
+    if ((Test-Path $copy) -and (Get-FileHash $copy -Algorithm SHA256).Hash -ne (Get-FileHash $ks -Algorithm SHA256).Hash) {
+        Fail "A DIFFERENT keystore is already at $copy. It was not overwritten. Keep it safe and choose another backup folder."
+    }
     Copy-Item $ks $copy -Force
     if ((Get-FileHash $ks -Algorithm SHA256).Hash -ne (Get-FileHash $copy -Algorithm SHA256).Hash) { Fail 'The backup copy does not match the original.' }
     Ok "Backup verified (identical SHA-256): $copy"
@@ -252,10 +267,17 @@ try {
         Start-Sleep -Seconds 30
     }
 
-    # ---------------------------------------------------------------- 6. release
-    Say '6/7  Running the Release workflow'
+    # ---------------------------------------------------------------- 6. build
+    Say '6/7  Building the signed APK and AAB (nothing is published)'
+    $go = Read-Host 'Start the signed build now? (y/N)'
+    if ($go -notmatch '^(y|yes)$') { Write-Host 'Stopped. Your key and secrets are saved; run the script again when you want to build.'; return }
+    # The build-only switch must exist on GitHub, otherwise an older workflow could publish.
+    $wf = Run { & $script:Gh api "repos/$Repo/contents/.github/workflows/release.yml?ref=$head" --jq .content 2>&1 } | Out-String
+    $yml = ''
+    try { $yml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($wf -replace '\s', ''))) } catch { }
+    if ($yml -notmatch 'inputs\.publish') { Fail 'The Release workflow on GitHub has no build-only mode. Nothing was started.' }
     $start = (Get-Date).ToUniversalTime().AddSeconds(-30)
-    Run { & $script:Gh workflow run release.yml --repo $Repo --ref main 2>&1 } | Out-Null
+    Run { & $script:Gh workflow run release.yml --repo $Repo --ref main -f publish=false 2>&1 } | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail 'Could not start the Release workflow.' }
     $runId = $null
     for ($i = 0; $i -lt 15 -and -not $runId; $i++) {
@@ -276,21 +298,30 @@ try {
     Ok 'Release workflow succeeded'
 
     # ---------------------------------------------------------------- 7. verify
-    Say '7/7  Downloading and verifying Spendza-release.apk'
-    $relJson = Run { & $script:Gh release list --repo $Repo --limit 10 --json tagName,isPrerelease,isDraft 2>&1 } | Out-String
-    $rel = @($relJson | ConvertFrom-Json | Where-Object { $_.tagName -like 'v1.0.0-build-*' -and -not $_.isPrerelease -and -not $_.isDraft }) | Select-Object -First 1
-    if (-not $rel) { Fail 'No published release found.' }
-    $tag = $rel.tagName
-    $dl = Join-Path $env:USERPROFILE "Downloads\Spendza-$tag"
+    Say '7/7  Downloading and verifying the signed APK and AAB'
+    $dl = Join-Path $env:USERPROFILE "Downloads\Spendza-signed-$runId"
     New-Item -ItemType Directory -Force -Path $dl | Out-Null
-    Run { & $script:Gh release download $tag --repo $Repo --dir $dl --clobber --pattern 'Spendza-release.apk' --pattern 'SHA256SUMS-release.txt' 2>&1 } | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail 'Download failed.' }
+    Run { & $script:Gh run download $runId --repo $Repo --name Spendza-release --dir $dl 2>&1 } | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "Download failed. Get 'Spendza-release' from https://github.com/$Repo/actions/runs/$runId" }
     $apk = Join-Path $dl 'Spendza-release.apk'
-    $sumLine = (Get-Content (Join-Path $dl 'SHA256SUMS-release.txt') | Select-Object -First 1)
-    $expected = ($sumLine -split '\s+')[0].ToLower()
-    $actual = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLower()
-    if ($expected -ne $actual) { Fail 'SHA-256 of the downloaded APK does not match the published checksum.' }
-    Ok "SHA-256 matches the published checksum: $actual"
+    $aab = Join-Path $dl 'Spendza-release.aab'
+    foreach ($line in @(Get-Content (Join-Path $dl 'SHA256SUMS-release.txt'))) {
+        $parts = $line -split '\s+'
+        $actual = (Get-FileHash (Join-Path $dl $parts[1]) -Algorithm SHA256).Hash
+        if ($actual -ne $parts[0]) { Fail "SHA-256 of $($parts[1]) does not match the build's checksum." }
+        Ok "$($parts[1]) matches its checksum"
+    }
+    if (-not (Test-Path $apk) -or -not (Test-Path $aab)) { Fail 'The APK or AAB is missing from the download.' }
+    $aabCert = Run { & $script:Keytool -printcert -jarfile $aab 2>&1 } | Out-String
+    if ($aabCert -notmatch [regex]::Escape($fp)) { Fail 'The AAB is not signed with your keystore certificate.' }
+    Ok 'AAB is signed with YOUR keystore certificate'
+    $ids = @(Run { & $script:Gh api "repos/$Repo/actions/runs/$runId/artifacts" --jq '.artifacts[] | select(.name=="Spendza-release") | .id' 2>$null })
+    $deleted = $ids.Count -gt 0
+    foreach ($id in $ids) {
+        Run { & $script:Gh api -X DELETE "repos/$Repo/actions/artifacts/$id" 2>&1 } | Out-Null
+        if ($LASTEXITCODE -ne 0) { $deleted = $false }
+    }
+    if ($deleted) { Ok 'Temporary copy on GitHub deleted' } else { Warn "Delete the 'Spendza-release' artifact by hand: https://github.com/$Repo/actions/runs/$runId (it expires in 1 day)" }
 
     $apksigner = Find-SdkTool @('apksigner.bat')
     $aapt2 = Find-SdkTool @('aapt2.exe')
@@ -316,8 +347,9 @@ try {
 
     Write-Host ''
     Write-Host '================ DONE ================' -ForegroundColor Green
-    Write-Host "Download : https://github.com/$Repo/releases/download/$tag/Spendza-release.apk"
-    Write-Host "Local copy: $apk"
+    Write-Host "APK (phone): $apk"
+    Write-Host "AAB (Play) : $aab"
+    Write-Host 'Nothing was published.'
     Write-Host "Keystore : $ks"
     Write-Host "Backup   : $copy"
     Write-Host "Cert SHA-256: $fp"

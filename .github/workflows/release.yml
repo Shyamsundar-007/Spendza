@@ -1,9 +1,14 @@
 name: Release
 
-# Manual only: builds, signs and publishes Spendza-release.apk from the selected commit using YOUR keystore,
+# Manual only: builds and signs the APK and AAB (publishing only if 'publish' is ticked) from the selected commit using YOUR keystore,
 # which lives only in GitHub repository secrets. Nothing secret is ever written to the repository.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Also create a public GitHub Release'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -131,8 +136,10 @@ jobs:
         with:
           name: Spendza-release
           path: dist/*
+          retention-days: 1
 
       - name: Refuse to overwrite an existing release
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -140,6 +147,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::Release $TAG already exists; signed releases are never replaced"; exit 1; fi
 
       - name: Publish release
+        if: inputs.publish
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v1.0.0-build-${{ env.VERSION_CODE }}
