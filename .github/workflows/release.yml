@@ -1,17 +1,13 @@
 name: Release
 
-# Manual only: builds and signs the APK and AAB (publishing only if 'publish' is ticked) from the selected commit using YOUR keystore,
-# which lives only in GitHub repository secrets. Nothing secret is ever written to the repository.
+# Manual only: builds and signs the APK and AAB from main with YOUR key, which lives only in repository secrets.
+# It never creates a GitHub Release and sends nothing to Google Play. Because the repository is public, the only
+# artifact is encrypted with a one-time key (SPENDZA_ARTIFACT_KEY) that scripts/setup-release.ps1 creates and deletes.
 on:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Also create a public GitHub Release'
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
@@ -27,22 +23,23 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check that all four signing secrets are configured
+      - name: Check that the signing secrets are configured
         env:
           SPENDZA_KEYSTORE_BASE64: ${{ secrets.SPENDZA_KEYSTORE_BASE64 }}
           SPENDZA_KEYSTORE_PASSWORD: ${{ secrets.SPENDZA_KEYSTORE_PASSWORD }}
           SPENDZA_KEY_ALIAS: ${{ secrets.SPENDZA_KEY_ALIAS }}
           SPENDZA_KEY_PASSWORD: ${{ secrets.SPENDZA_KEY_PASSWORD }}
+          SPENDZA_ARTIFACT_KEY: ${{ secrets.SPENDZA_ARTIFACT_KEY }}
         run: |
           missing=""
-          for v in SPENDZA_KEYSTORE_BASE64 SPENDZA_KEYSTORE_PASSWORD SPENDZA_KEY_ALIAS SPENDZA_KEY_PASSWORD; do
+          for v in SPENDZA_KEYSTORE_BASE64 SPENDZA_KEYSTORE_PASSWORD SPENDZA_KEY_ALIAS SPENDZA_KEY_PASSWORD SPENDZA_ARTIFACT_KEY; do
             if [ -z "${!v}" ]; then missing="$missing $v"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::error::Missing GitHub repository secrets:$missing. Add them under Settings > Secrets and variables > Actions (see README, 'Release signing')."
+            echo "::error::Missing GitHub repository secrets:$missing. Add them under Settings > Secrets and variables > Actions (run scripts/setup-release.ps1, see RELEASE_GUIDE.md)."
             exit 1
           fi
-          echo "All four signing secrets are present."
+          echo "All required secrets are present."
 
       - name: Require passing emulator tests for this exact commit
         env:
@@ -69,6 +66,7 @@ jobs:
           SPENDZA_KEYSTORE_BASE64: ${{ secrets.SPENDZA_KEYSTORE_BASE64 }}
           SPENDZA_KEYSTORE_PASSWORD: ${{ secrets.SPENDZA_KEYSTORE_PASSWORD }}
           SPENDZA_KEY_ALIAS: ${{ secrets.SPENDZA_KEY_ALIAS }}
+          PINNED: ${{ vars.SPENDZA_CERT_SHA256 }}
         run: |
           echo "$SPENDZA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks" || { echo "::error::SPENDZA_KEYSTORE_BASE64 is not valid base64"; exit 1; }
           if ! keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass:env SPENDZA_KEYSTORE_PASSWORD -alias "$SPENDZA_KEY_ALIAS" > "$RUNNER_TEMP/keytool.txt" 2>&1; then
@@ -78,6 +76,11 @@ jobs:
           FP=$(grep -m1 'SHA256:' "$RUNNER_TEMP/keytool.txt" | sed 's/.*SHA256: *//')
           echo "CERT_SHA256=$FP" >> "$GITHUB_ENV"
           echo "Keystore OK. Certificate SHA-256: $FP"
+          # Signing continuity: once a certificate is recorded, a different key can never produce a release.
+          if [ -n "$PINNED" ] && [ "$PINNED" != "$FP" ]; then
+            echo "::error::This keystore is not the one recorded in the SPENDZA_CERT_SHA256 variable ($PINNED)."
+            exit 1
+          fi
 
       - name: Unit tests and signed release build
         env:
@@ -90,77 +93,25 @@ jobs:
           echo "VERSION_CODE=$SPENDZA_VERSION_CODE" >> "$GITHUB_ENV"
           ./gradlew --no-daemon testDebugUnitTest assembleRelease bundleRelease --stacktrace
 
-      - name: Verify the signed APK
+      - name: Verify the signed APK and AAB
         run: |
-          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          REL=app/build/outputs/apk/release/app-release.apk
-          ls -l "$REL"
-          "$AAPT" dump badging "$REL" | grep -E "^package:|^sdkVersion|^targetSdkVersion"
-          "$AAPT" dump badging "$REL" | grep -q "name='com.spendza.app'" || { echo "::error::wrong package id"; exit 1; }
-          "$AAPT" dump badging "$REL" | grep -q "versionCode='$VERSION_CODE'" || { echo "::error::versionCode is not $VERSION_CODE"; exit 1; }
-          if "$AAPT" dump permissions "$REL" | grep -qi INTERNET; then echo "::error::INTERNET permission present"; exit 1; fi
-          if "$AAPT" dump badging "$REL" | grep -q application-debuggable; then echo "::error::release is debuggable"; exit 1; fi
-          OUT=$("$APKSIGNER" verify --verbose --print-certs "$REL")
-          echo "$OUT" | grep -E "Verifies|Verified using|SHA-256"
-          SIGNED_FP=$(echo "$OUT" | grep -m1 "certificate SHA-256 digest" | sed 's/.*: *//' | tr -d ':' | tr 'A-Z' 'a-z')
-          KEY_FP=$(echo "$CERT_SHA256" | tr -d ':' | tr 'A-Z' 'a-z')
-          if [ "$SIGNED_FP" != "$KEY_FP" ]; then echo "::error::APK was not signed with the configured keystore"; exit 1; fi
-          echo "Signed with the configured key. versionCode $VERSION_CODE."
+          bash scripts/verify-release.sh app/build/outputs/apk/release/app-release.apk \
+            app/build/outputs/bundle/release/app-release.aab "$CERT_SHA256" "$VERSION_CODE"
 
-      - name: Verify the signed App Bundle
-        run: |
-          AAB=app/build/outputs/bundle/release/app-release.aab
-          jarsigner -verify "$AAB" | grep -q "jar verified"
-          AAB_FP=$(keytool -printcert -jarfile "$AAB" | grep -m1 'SHA256:' | sed 's/.*SHA256: *//')
-          if [ "$AAB_FP" != "$CERT_SHA256" ]; then echo "::error::AAB was not signed with the configured keystore"; exit 1; fi
-
-      - name: Prepare release files
+      - name: Encrypt the signed files
+        env:
+          SPENDZA_ARTIFACT_KEY: ${{ secrets.SPENDZA_ARTIFACT_KEY }}
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/Spendza-release.apk
-          cp app/build/outputs/bundle/release/app-release.aab dist/Spendza-release.aab
-          (cd dist && sha256sum Spendza-release.apk Spendza-release.aab > SHA256SUMS-release.txt && cat SHA256SUMS-release.txt)
-          {
-            echo "Signed release built from commit ${GITHUB_SHA} (workflow run ${GITHUB_RUN_ID})."
-            echo
-            echo "- Version 1.0.0, versionCode ${VERSION_CODE}"
-            echo "- Signing certificate SHA-256: \`${CERT_SHA256}\`"
-            echo "- Minified, not debuggable, no internet permission"
-            echo
-            echo "Install or update: download Spendza-release.apk and open it. Updates install over the previous release and keep your data, as long as they come from this same signing key."
-            echo "Coming from a debug build? Debug builds use a different key, so back up first (Settings > Back up), uninstall the debug app, install this release, then restore."
-          } > release-notes.md
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/lib/apksigner.jar | sort -V | tail -1)
+          python3 scripts/package-release.py app/build/outputs/apk/release/app-release.apk \
+            app/build/outputs/bundle/release/app-release.aab "$SIGNER" dist/Spendza-release.enc
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Spendza-release
-          path: dist/*
+          path: dist/Spendza-release.enc
           retention-days: 1
-
-      - name: Refuse to overwrite an existing release
-        if: inputs.publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="v1.0.0-build-${VERSION_CODE}"
-          if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::Release $TAG already exists; signed releases are never replaced"; exit 1; fi
-
-      - name: Publish release
-        if: inputs.publish
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: v1.0.0-build-${{ env.VERSION_CODE }}
-          target_commitish: ${{ github.sha }}
-          name: Spendza 1.0.0 (build ${{ env.VERSION_CODE }})
-          body_path: release-notes.md
-          prerelease: false
-          make_latest: true
-          overwrite_files: false
-          files: |
-            dist/Spendza-release.apk
-            dist/Spendza-release.aab
-            dist/SHA256SUMS-release.txt
 
       - name: Remove the keystore from the runner
         if: always()

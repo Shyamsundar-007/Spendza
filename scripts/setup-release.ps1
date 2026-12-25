@@ -6,14 +6,12 @@
   1. Checks for keytool (JDK) and the GitHub CLI, and that gh is logged in with admin access to the repository.
   2. Creates your permanent release keystore, or reuses an existing one. It never creates a second key.
   3. Makes you copy the keystore to a second location and verifies the copy.
-  4. Stores the four GitHub Actions secrets without ever printing them.
+  4. Stores the signing secrets on GitHub without printing them, and records the certificate fingerprint so that
+     no other key can ever produce a release.
   5. Waits for the emulator tests on the exact commit, then asks before building.
-  6. Runs the Release workflow in build-only mode (nothing is published).
-  7. Downloads the signed APK and AAB, verifies them and deletes the temporary copy on GitHub.
-
-  Nothing is published: no GitHub Release is created and nothing is sent to Google Play.
-  Because the repository is public, a signed-in GitHub user could download the temporary build
-  files during the few minutes before this script deletes them.
+  6. Runs the Release workflow. It never creates a GitHub Release. The only file it uploads is encrypted with a
+     one-time key made on this PC.
+  7. Downloads, decrypts and verifies the signed APK and AAB, then deletes the upload and the one-time key.
 
   Passwords are typed into hidden prompts. Nothing secret is printed or logged, and the only secret file written to
   disk is the keystore itself, which is refused if it would end up inside a git repository.
@@ -48,17 +46,23 @@ function ConvertTo-Plain([System.Security.SecureString]$s) {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
 }
 
+# The first keytool that belongs to a JDK 17 or newer.
 function Find-Keytool {
+    $candidates = @()
     $c = Get-Command keytool -ErrorAction SilentlyContinue
-    if ($c) { return $c.Source }
+    if ($c) { $candidates += $c.Source }
     $roots = @($env:JAVA_HOME,
-        "$env:ProgramFiles\Eclipse Adoptium\*", "$env:ProgramFiles\Java\*", "$env:ProgramFiles\Microsoft\jdk*",
-        "$env:ProgramFiles\Android\Android Studio\jbr", "$env:LOCALAPPDATA\Programs\Android Studio\jbr") | Where-Object { $_ }
+        "$env:ProgramFiles\Eclipse Adoptium\*", "$env:ProgramFiles\Java\*", "$env:ProgramFiles\Microsoft\jdk*") | Where-Object { $_ }
     foreach ($r in $roots) {
-        foreach ($d in @(Get-Item -Path $r -ErrorAction SilentlyContinue)) {
-            $k = Join-Path $d.FullName 'bin\keytool.exe'
-            if (Test-Path $k) { return $k }
-        }
+        foreach ($d in @(Get-Item -Path $r -ErrorAction SilentlyContinue)) { $candidates += (Join-Path $d.FullName 'bin\keytool.exe') }
+    }
+    foreach ($k in $candidates) {
+        if (-not (Test-Path $k)) { continue }
+        $java = Join-Path (Split-Path -Parent $k) 'java.exe'
+        if (-not (Test-Path $java)) { continue }
+        $v = Run { & $java -version 2>&1 } | Out-String
+        $m = [regex]::Match($v, 'version "(\d+)')
+        if ($m.Success -and [int]$m.Groups[1].Value -ge 17) { return $k }
     }
     return $null
 }
@@ -71,15 +75,19 @@ function Find-Gh {
     return $null
 }
 
-function Find-SdkTool([string[]]$Names) {
-    $roots = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, "$env:LOCALAPPDATA\Android\Sdk") | Where-Object { $_ -and (Test-Path $_) }
-    foreach ($r in $roots) {
-        $bt = Join-Path $r 'build-tools'
-        if (-not (Test-Path $bt)) { continue }
-        $dirs = Get-ChildItem $bt -Directory | Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending
-        foreach ($d in $dirs) { foreach ($n in $Names) { $p = Join-Path $d.FullName $n; if (Test-Path $p) { return $p } } }
-    }
-    return $null
+# Opens the file written by scripts/package-release.py (openssl enc, AES-256-CBC, PBKDF2-SHA256).
+function Unprotect-File([string]$InFile, [string]$OutFile, [string]$Pass) {
+    $bytes = [IO.File]::ReadAllBytes($InFile)
+    $salt = New-Object byte[] 8
+    [Array]::Copy($bytes, 8, $salt, 0, 8)
+    $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes -ArgumentList ([Text.Encoding]::UTF8.GetBytes($Pass)), $salt, 100000, ([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    $key = $kdf.GetBytes(32)
+    $iv = $kdf.GetBytes(16)
+    $aes = [System.Security.Cryptography.Aes]::Create()
+    $aes.Key = $key
+    $aes.IV = $iv
+    $plain = $aes.CreateDecryptor().TransformFinalBlock($bytes, 16, $bytes.Length - 16)
+    [IO.File]::WriteAllBytes($OutFile, $plain)
 }
 
 function Inside-GitRepo([string]$Path) {
@@ -156,6 +164,12 @@ try {
     if ($perm -ne 'ADMIN') { Fail "Your GitHub account needs ADMIN access to $Repo to store secrets (it has: $perm)." }
     Ok "admin access to $Repo"
 
+    $varList = Run { & $script:Gh variable list --repo $Repo 2>&1 } | Out-String
+    if ($LASTEXITCODE -ne 0) { Fail 'Could not read the repository variables.' }
+    $pinned = [regex]::Match($varList, 'SPENDZA_CERT_SHA256\s+([0-9A-Fa-f:]+)').Groups[1].Value
+    $secretList = Run { & $script:Gh secret list --repo $Repo 2>&1 } | Out-String
+    if ($LASTEXITCODE -ne 0) { Fail 'Could not read the repository secrets, so it is not safe to continue.' }
+
     # ---------------------------------------------------------------- 2. keystore
     Say '2/7  Permanent release keystore'
     $ks = Join-Path $KeystoreDir 'spendza-release.jks'
@@ -175,10 +189,8 @@ try {
         }
     }
     if (-not $existing) {
-        # Never create a second key: if signing secrets already exist, the original keystore is needed.
-        $have = Run { & $script:Gh secret list --repo $Repo 2>&1 } | Out-String
-        if ($LASTEXITCODE -ne 0) { Fail 'Could not read the repository secrets, so it is not safe to create a key.' }
-        if ($have -match 'SPENDZA_KEYSTORE_BASE64') { Fail "A signing key is already stored on GitHub. Restore your backup of spendza-release.jks to $KeystoreDir and run this again. No new key was created." }
+        # Never create a second key: if a key was ever stored for this repository, the original keystore is needed.
+        if ($pinned -or $secretList -match 'SPENDZA_KEYSTORE_BASE64') { Fail "A signing key is already set up on GitHub. Restore your backup of spendza-release.jks to $KeystoreDir and run this again. No new key was created." }
         New-Item -ItemType Directory -Force -Path $KeystoreDir | Out-Null
     }
     if (Inside-GitRepo $(if (Test-Path $ks) { $ks } else { Join-Path $KeystoreDir '.' })) { Fail 'The keystore location is inside a git repository. Choose a folder outside any repo.' }
@@ -214,6 +226,7 @@ try {
         Ok "Created permanent keystore: $ks"
     }
     Write-Host "Signing certificate SHA-256: $fp"
+    if ($pinned -and $pinned -ne $fp) { Fail "This keystore is NOT the one recorded for this repository ($pinned). Nothing was changed. Use the original keystore." }
 
     # ---------------------------------------------------------------- 3. backup
     Say '3/7  Backing up the keystore'
@@ -228,23 +241,37 @@ try {
     if ((Test-Path $copy) -and (Get-FileHash $copy -Algorithm SHA256).Hash -ne (Get-FileHash $ks -Algorithm SHA256).Hash) {
         Fail "A DIFFERENT keystore is already at $copy. It was not overwritten. Keep it safe and choose another backup folder."
     }
+    if ([IO.Path]::GetPathRoot((Resolve-Path $b).Path) -ieq [IO.Path]::GetPathRoot((Resolve-Path $ks).Path)) { Warn 'This backup is on the same drive as the original. Also copy it to a USB drive or private cloud folder.' }
     Copy-Item $ks $copy -Force
     if ((Get-FileHash $ks -Algorithm SHA256).Hash -ne (Get-FileHash $copy -Algorithm SHA256).Hash) { Fail 'The backup copy does not match the original.' }
     Ok "Backup verified (identical SHA-256): $copy"
 
     # ---------------------------------------------------------------- 4. secrets
-    Say '4/7  Storing the four GitHub secrets (values are never shown)'
-    $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ks))
-    Set-GhSecret 'SPENDZA_KEYSTORE_BASE64' $b64
-    Set-GhSecret 'SPENDZA_KEYSTORE_PASSWORD' $pw
-    Set-GhSecret 'SPENDZA_KEY_ALIAS' $Alias
-    Set-GhSecret 'SPENDZA_KEY_PASSWORD' $keyPw
-    $b64 = $null
-    $list = Run { & $script:Gh secret list --repo $Repo 2>&1 } | Out-String
-    foreach ($n in 'SPENDZA_KEYSTORE_BASE64', 'SPENDZA_KEYSTORE_PASSWORD', 'SPENDZA_KEY_ALIAS', 'SPENDZA_KEY_PASSWORD') {
-        if ($list -notmatch $n) { Fail "Secret $n is not listed on GitHub." }
+    Say '4/7  Storing the signing secrets on GitHub (values are never shown)'
+    $values = [ordered]@{
+        SPENDZA_KEYSTORE_BASE64   = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ks))
+        SPENDZA_KEYSTORE_PASSWORD = $pw
+        SPENDZA_KEY_ALIAS         = $Alias
+        SPENDZA_KEY_PASSWORD      = $keyPw
     }
-    Ok 'All four secrets exist on GitHub'
+    # Existing secrets are replaced only when the recorded fingerprint proves they belong to this same key.
+    $firstTime = $secretList -notmatch 'SPENDZA_KEYSTORE_BASE64'
+    foreach ($n in $values.Keys) {
+        if ($firstTime -or $pinned -or $secretList -notmatch "\b$n\b") { Set-GhSecret $n $values[$n] }
+        else { Warn "secret $n already exists and was left unchanged" }
+    }
+    $values = $null
+    $secretList = Run { & $script:Gh secret list --repo $Repo 2>&1 } | Out-String
+    foreach ($n in 'SPENDZA_KEYSTORE_BASE64', 'SPENDZA_KEYSTORE_PASSWORD', 'SPENDZA_KEY_ALIAS', 'SPENDZA_KEY_PASSWORD') {
+        if ($secretList -notmatch "\b$n\b") { Fail "Secret $n is not listed on GitHub." }
+    }
+    Ok 'All four signing secrets exist on GitHub'
+    if ($firstTime -and -not $pinned) {
+        Run { & $script:Gh variable set SPENDZA_CERT_SHA256 --repo $Repo --body $fp 2>&1 } | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail 'Could not record the certificate fingerprint on GitHub.' }
+        $pinned = $fp
+        Ok 'Certificate fingerprint recorded'
+    }
 
     # ---------------------------------------------------------------- 5. emulator gate
     Say '5/7  Checking that the emulator tests passed on the exact commit to release'
@@ -275,9 +302,13 @@ try {
     $wf = Run { & $script:Gh api "repos/$Repo/contents/.github/workflows/release.yml?ref=$head" --jq .content 2>&1 } | Out-String
     $yml = ''
     try { $yml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($wf -replace '\s', ''))) } catch { }
-    if ($yml -notmatch 'inputs\.publish') { Fail 'The Release workflow on GitHub has no build-only mode. Nothing was started.' }
+    if ($yml -notmatch 'package-release\.py' -or $yml -match 'action-gh-release') { Fail 'The Release workflow on GitHub is not the build-only version. Nothing was started.' }
+    $rnd = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($rnd)
+    $oneTime = -join ($rnd | ForEach-Object { $_.ToString('x2') })
+    Set-GhSecret 'SPENDZA_ARTIFACT_KEY' $oneTime
     $start = (Get-Date).ToUniversalTime().AddSeconds(-30)
-    Run { & $script:Gh workflow run release.yml --repo $Repo --ref main -f publish=false 2>&1 } | Out-Null
+    Run { & $script:Gh workflow run release.yml --repo $Repo --ref main 2>&1 } | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail 'Could not start the Release workflow.' }
     $runId = $null
     for ($i = 0; $i -lt 15 -and -not $runId; $i++) {
@@ -298,54 +329,39 @@ try {
     Ok 'Release workflow succeeded'
 
     # ---------------------------------------------------------------- 7. verify
-    Say '7/7  Downloading and verifying the signed APK and AAB'
+    Say '7/7  Downloading, decrypting and verifying the signed APK and AAB'
     $dl = Join-Path $env:USERPROFILE "Downloads\Spendza-signed-$runId"
     New-Item -ItemType Directory -Force -Path $dl | Out-Null
     Run { & $script:Gh run download $runId --repo $Repo --name Spendza-release --dir $dl 2>&1 } | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "Download failed. Get 'Spendza-release' from https://github.com/$Repo/actions/runs/$runId" }
+    if ($LASTEXITCODE -ne 0) { Fail "Download failed. Run this script again." }
+    $enc = Join-Path $dl 'Spendza-release.enc'
+    $zip = Join-Path $dl 'Spendza-release.zip'
+    Unprotect-File $enc $zip $oneTime
+    Expand-Archive -Path $zip -DestinationPath $dl -Force
+    Remove-Item $zip, $enc -Force
     $apk = Join-Path $dl 'Spendza-release.apk'
     $aab = Join-Path $dl 'Spendza-release.aab'
+    if (-not (Test-Path $apk) -or -not (Test-Path $aab)) { Fail 'The APK or AAB is missing from the download.' }
     foreach ($line in @(Get-Content (Join-Path $dl 'SHA256SUMS-release.txt'))) {
         $parts = $line -split '\s+'
         $actual = (Get-FileHash (Join-Path $dl $parts[1]) -Algorithm SHA256).Hash
         if ($actual -ne $parts[0]) { Fail "SHA-256 of $($parts[1]) does not match the build's checksum." }
         Ok "$($parts[1]) matches its checksum"
     }
-    if (-not (Test-Path $apk) -or -not (Test-Path $aab)) { Fail 'The APK or AAB is missing from the download.' }
+    $java = Join-Path (Split-Path -Parent $script:Keytool) 'java.exe'
+    $sig = Run { & $java -jar (Join-Path $dl 'apksigner.jar') verify --print-certs $apk 2>&1 } | Out-String
+    if ($LASTEXITCODE -ne 0) { Fail "The APK signature is NOT valid. $sig" }
+    $apkFp = [regex]::Match($sig, 'certificate SHA-256 digest:\s*([0-9a-fA-F]+)').Groups[1].Value
+    if ($apkFp -ine ($fp -replace ':', '')) { Fail 'The APK is signed with a different certificate than your keystore.' }
+    Ok 'APK is signed with YOUR keystore certificate'
     $aabCert = Run { & $script:Keytool -printcert -jarfile $aab 2>&1 } | Out-String
     if ($aabCert -notmatch [regex]::Escape($fp)) { Fail 'The AAB is not signed with your keystore certificate.' }
     Ok 'AAB is signed with YOUR keystore certificate'
-    $listJson = Run { & $script:Gh api "repos/$Repo/actions/runs/$runId/artifacts" 2>$null } | Out-String
-    $ids = @()
-    try { $ids = @(($listJson | ConvertFrom-Json).artifacts | Where-Object { $_.name -eq 'Spendza-release' } | ForEach-Object { $_.id }) } catch { }
-    $deleted = $ids.Count -gt 0
-    foreach ($id in $ids) {
-        Run { & $script:Gh api -X DELETE "repos/$Repo/actions/artifacts/$id" 2>&1 } | Out-Null
-        if ($LASTEXITCODE -ne 0) { $deleted = $false }
+    Remove-Item (Join-Path $dl 'apksigner.jar') -Force
+    if (-not $pinned) {
+        Run { & $script:Gh variable set SPENDZA_CERT_SHA256 --repo $Repo --body $fp 2>&1 } | Out-Null
+        if ($LASTEXITCODE -eq 0) { Ok 'Certificate fingerprint recorded' } else { Warn 'Could not record the certificate fingerprint. Run the script again.' }
     }
-    if ($deleted) { Ok 'Temporary copy on GitHub deleted' } else { Warn "Delete the 'Spendza-release' artifact by hand: https://github.com/$Repo/actions/runs/$runId (it expires in 1 day)" }
-
-    $apksigner = Find-SdkTool @('apksigner.bat')
-    $aapt2 = Find-SdkTool @('aapt2.exe')
-    if ($apksigner) {
-        $sig = Run { & $apksigner verify --verbose --print-certs $apk 2>&1 } | Out-String
-        if ($LASTEXITCODE -ne 0) { Fail 'apksigner says the APK signature is NOT valid.' }
-        $m = [regex]::Match($sig, 'certificate SHA-256 digest:\s*([0-9a-fA-F]+)')
-        $apkFp = $m.Groups[1].Value.ToLower()
-        if ($apkFp -ne ($fp -replace ':', '').ToLower()) { Fail 'The APK is signed with a different certificate than your keystore.' }
-        Ok 'Signature valid, signed with YOUR keystore certificate'
-    } else { Warn 'Android SDK build-tools (apksigner) not found on this PC, so the signature was not re-checked locally. The workflow already verified it against your keystore in CI.' }
-    $versionCode = $null
-    if ($aapt2) {
-        $bd = Run { & $aapt2 dump badging $apk 2>&1 } | Out-String
-        $pm = [regex]::Match($bd, "package: name='([^']+)' versionCode='(\d+)'")
-        $versionCode = $pm.Groups[2].Value
-        if ($pm.Groups[1].Value -ne 'com.spendza.app') { Fail "Unexpected package id: $($pm.Groups[1].Value)" }
-        if ($bd -match 'application-debuggable') { Fail 'The release APK is debuggable.' }
-        $perms = Run { & $aapt2 dump permissions $apk 2>&1 } | Out-String
-        if ($perms -match 'INTERNET') { Fail 'The release APK requests the INTERNET permission.' }
-        Ok "package com.spendza.app, versionCode $versionCode, not debuggable, no INTERNET permission"
-    } else { Warn 'aapt2 not found on this PC, so package/versionCode were not re-checked locally. The workflow verified them in CI.' }
 
     Write-Host ''
     Write-Host '================ DONE ================' -ForegroundColor Green
@@ -358,6 +374,18 @@ try {
     Write-Host 'Keep the password in a password manager. Without the keystore AND its password you can never publish an update that installs over this app.' -ForegroundColor Yellow
 }
 finally {
+    if ($oneTime) {
+        if ($runId) {
+            $listJson = Run { & $script:Gh api "repos/$Repo/actions/runs/$runId/artifacts" 2>$null } | Out-String
+            try {
+                foreach ($a in @(($listJson | ConvertFrom-Json).artifacts | Where-Object { $_.name -eq 'Spendza-release' })) {
+                    Run { & $script:Gh api -X DELETE "repos/$Repo/actions/artifacts/$($a.id)" 2>&1 } | Out-Null
+                }
+            } catch { }
+        }
+        Run { & $script:Gh secret delete SPENDZA_ARTIFACT_KEY --repo $Repo 2>&1 } | Out-Null
+        $oneTime = $null
+    }
     Remove-Item Env:SPENDZA_KS_PASS -ErrorAction SilentlyContinue
     $pw = $null; $keyPw = $null; $a1 = $null; $a2 = $null; $kpPlain = $null
 }
