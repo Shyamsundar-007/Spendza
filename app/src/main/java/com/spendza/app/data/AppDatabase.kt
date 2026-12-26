@@ -64,6 +64,8 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         @Volatile private var instance: AppDatabase? = null
 
+        val isOpen get() = instance != null
+
         /** One shared instance for the UI and the reminder receivers. */
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) { instance ?: build(context).also { instance = it } }

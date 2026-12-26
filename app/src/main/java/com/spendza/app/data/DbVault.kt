@@ -6,10 +6,14 @@ import android.security.keystore.KeyProperties
 import androidx.annotation.VisibleForTesting
 import net.zetetic.database.DatabaseErrorHandler
 import net.zetetic.database.sqlcipher.SQLiteDatabase
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.DigestOutputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -50,6 +54,9 @@ object DbVault {
         return String(head, Charsets.US_ASCII) == PLAIN_HEADER
     }
 
+    /** True when opening [name] will first have to convert it, which can take seconds for a long history. */
+    fun needsEncryption(context: Context, name: String = "spendza.db") = isPlaintext(context.getDatabasePath(name))
+
     /** The password to open [name] with, or null to open it unencrypted. */
     @Synchronized
     fun prepare(context: Context, name: String): ByteArray? {
@@ -77,6 +84,7 @@ object DbVault {
             encrypted = true
             password
         } catch (e: Throwable) {
+            android.util.Log.w("SpendzaDb", "Database encryption postponed: " + e.javaClass.simpleName)
             remove(tmp)
             null
         }
@@ -97,14 +105,29 @@ object DbVault {
     fun exportPlaintext(context: Context, name: String, out: File) {
         System.loadLibrary("sqlcipher")
         out.delete()
-        val db = open(context.getDatabasePath(name), password(readKey(context, name)))
+        val db = context.getDatabasePath(name)
+        val key = password(readKey(context, name))
+        val source = open(db, key)
+        val version = try { source.version } finally { source.close() }
+        copyInto(out, ByteArray(0), from = db, fromKey = key, version = version)
+    }
+
+    /**
+     * Creates [to] and copies everything in [from] into it (SQLCipher's export). The new file is the main database
+     * of the connection, so that connection is allowed to create it.
+     */
+    private fun copyInto(to: File, toKey: ByteArray, from: File, fromKey: ByteArray, version: Int) {
+        val target = SQLiteDatabase.openOrCreateDatabase(to.path, toKey, null, keepOnCorruption)
         try {
-            db.rawExecSQL("ATTACH DATABASE '${out.path.replace("'", "''")}' AS plain KEY ''")
-            db.rawExecSQL("SELECT sqlcipher_export('plain')")
-            db.rawExecSQL("PRAGMA plain.user_version = ${db.version}")
-            db.rawExecSQL("DETACH DATABASE plain")
+            val path = from.path.replace("'", "''")
+            val key = String(fromKey, Charsets.US_ASCII)
+            val clause = if (key.isEmpty()) "''" else "\"$key\""
+            target.rawExecSQL("ATTACH DATABASE '$path' AS source KEY $clause")
+            target.rawExecSQL("SELECT sqlcipher_export('main', 'source')")
+            target.rawExecSQL("DETACH DATABASE source")
+            target.version = version // the export does not carry it over
         } finally {
-            db.close()
+            target.close()
         }
     }
 
@@ -128,14 +151,10 @@ object DbVault {
             check(text(source, "PRAGMA journal_mode=DELETE").equals("delete", ignoreCase = true))
             version = source.version
             expected = fingerprint(source)
-            val key = String(password, Charsets.US_ASCII)
-            source.rawExecSQL("ATTACH DATABASE '${tmp.path.replace("'", "''")}' AS enc KEY \"$key\"")
-            source.rawExecSQL("SELECT sqlcipher_export('enc')")
-            source.rawExecSQL("PRAGMA enc.user_version = $version")
-            source.rawExecSQL("DETACH DATABASE enc")
         } finally {
             source.close()
         }
+        copyInto(tmp, password, from = plain, fromKey = ByteArray(0), version = version)
         val copy = open(tmp, password)
         try {
             check(text(copy, "PRAGMA integrity_check") == "ok")
@@ -155,7 +174,10 @@ object DbVault {
     /** A digest of every table name and every value in it. */
     private fun fingerprint(db: SQLiteDatabase): String {
         val md = MessageDigest.getInstance("SHA-256")
-        fun put(s: String) { val b = s.toByteArray(Charsets.UTF_8); md.update("${b.size}:".toByteArray()); md.update(b) }
+        // Buffered: hashing each value on its own is slow for a large history.
+        val out = DataOutputStream(BufferedOutputStream(DigestOutputStream(DiscardOutput, md), 1 shl 16))
+        fun put(b: ByteArray) { out.writeInt(b.size); out.write(b) }
+        fun put(t: String) = put(t.toByteArray(Charsets.UTF_8))
         val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name", null as Array<String>?).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(0)) }
         }
@@ -163,13 +185,20 @@ object DbVault {
             put(t)
             db.rawQuery("SELECT * FROM \"$t\" ORDER BY rowid", null as Array<String>?).use { c ->
                 while (c.moveToNext()) for (i in 0 until c.columnCount) {
-                    put(c.getType(i).toString())
-                    if (c.getType(i) == android.database.Cursor.FIELD_TYPE_BLOB) md.update(c.getBlob(i))
+                    val type = c.getType(i)
+                    out.writeByte(type)
+                    if (type == android.database.Cursor.FIELD_TYPE_BLOB) put(c.getBlob(i))
                     else put(c.getString(i) ?: "")
                 }
             }
         }
+        out.flush()
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private object DiscardOutput : OutputStream() {
+        override fun write(b: Int) = Unit
+        override fun write(b: ByteArray, off: Int, len: Int) = Unit
     }
 
     private fun remove(file: File) {

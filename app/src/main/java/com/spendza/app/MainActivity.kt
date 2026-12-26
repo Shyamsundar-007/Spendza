@@ -1,6 +1,12 @@
 package com.spendza.app
 
 import android.os.Build
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Text
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -36,16 +42,32 @@ import com.spendza.app.ui.screens.RecoveryScreen
 class MainActivity : FragmentActivity() {
     private val vm: AppViewModel by viewModels()
     private var unlocked by mutableStateOf(false)
-    private var databaseLocked = false
+    private var databaseReady = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Converting an existing database happens once, off the main thread. The data is not touched until it is verified.
+        if (!AppDatabase.isOpen && DbVault.needsEncryption(this)) {
+            databaseReady = false
+            setContent {
+                SpendzaTheme(isSystemInDarkTheme()) {
+                    Box(Modifier.fillMaxSize().background(Sp.c.bg), contentAlignment = Alignment.Center) {
+                        Text("Securing your data…", color = Sp.c.inkMuted)
+                    }
+                }
+            }
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { AppDatabase.get(applicationContext) }
+                recreate()
+            }
+            return
+        }
         // Opened before anything touches the view model: data that cannot be unlocked gets a screen, not a crash.
         try {
             AppDatabase.get(this)
         } catch (e: DbVault.Locked) {
-            databaseLocked = true
+            databaseReady = false
             setContent {
                 SpendzaTheme(isSystemInDarkTheme()) {
                     RecoveryScreen(
@@ -88,13 +110,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (databaseLocked) return
+        if (!databaseReady) return
         if (vm.prefs.value?.appLock == true) unlocked = false
     }
 
     override fun onStart() {
         super.onStart()
-        if (!databaseLocked) vm.onForeground()
+        if (databaseReady) vm.onForeground()
     }
 
     private fun tryUnlock() {
