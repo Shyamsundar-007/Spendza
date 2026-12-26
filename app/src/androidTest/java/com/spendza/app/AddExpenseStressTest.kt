@@ -54,7 +54,7 @@ class AddExpenseStressTest {
     private fun saveOnce(mode: String, delayMs: Long, i: Int): String? {
         val note = if (mode == "t3") "UI form expense $anim $i" else "stress-$anim-$mode-$delayMs-$i"
         if (exists("New expense")) {
-            rule.onNodeWithContentDescription("Close").performClick()
+            rule.onNodeWithContentDescription("Close").performScrollTo().performClick()
             rule.waitUntil(10_000) { !exists("New expense") }
         }
         rule.onNodeWithContentDescription("Add transaction").performClick()
