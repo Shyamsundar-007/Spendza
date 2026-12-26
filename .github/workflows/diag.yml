@@ -28,4 +28,4 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
-          script: bash -c "adb install -t app/build/outputs/apk/debug/app-debug.apk && adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && adb shell am instrument -w -e class com.spendza.app.DbEncryptionTest com.spendza.app.test/androidx.test.runner.AndroidJUnitRunner && adb shell am instrument -w -e class com.spendza.app.EmulatorTest com.spendza.app.test/androidx.test.runner.AndroidJUnitRunner && adb shell am force-stop com.spendza.app && adb logcat -c && adb shell am instrument -w -e phase locked -e class com.spendza.app.RecoveryScreenTest com.spendza.app.test/androidx.test.runner.AndroidJUnitRunner; adb shell run-as com.spendza.app ls -l databases no_backup; adb logcat -d | grep -E \"Recovery|ComposeTimeout|AndroidRuntime: (FATAL|java|at com)|Locked|TestRunner|avc: .*spendza\" | head -60; adb logcat -d | grep -iE 'spendza|AndroidRuntime|TestRunner|keystore' | head -80"
+          script: bash scripts/diag.sh
