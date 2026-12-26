@@ -81,6 +81,8 @@ adb shell am force-stop "$APP"
 run_instrument com.spendza.app.PersistenceTest "Data and settings persist after process restart"
 check_alarm "reminder alarm registered after relaunch"
 
+if bash scripts/back-checks.sh buttons; then pass "Back closes only the keyboard (Back key)"; else fail "Back with keyboard open"; fi
+
 # Low memory: activities are destroyed as soon as they are left.
 adb shell settings put global always_finish_activities 1
 adb shell monkey -p "$APP" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 8
