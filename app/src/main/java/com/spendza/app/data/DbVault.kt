@@ -54,6 +54,9 @@ object DbVault {
         return String(head, Charsets.US_ASCII) == PLAIN_HEADER
     }
 
+    /** True when opening [name] will first have to convert it, which can take seconds for a long history. */
+    fun needsEncryption(context: Context, name: String = "spendza.db") = isPlaintext(context.getDatabasePath(name))
+
     /** The password to open [name] with, or null to open it unencrypted. */
     @Synchronized
     fun prepare(context: Context, name: String): ByteArray? {
@@ -81,7 +84,7 @@ object DbVault {
             encrypted = true
             password
         } catch (e: Throwable) {
-            android.util.Log.w("SpendzaDb", "DIAG " + e.stackTraceToString().replace(Regex("x'[0-9a-f]+'"), "x'redacted'"))
+            android.util.Log.w("SpendzaDb", "Database encryption postponed: " + e.javaClass.simpleName)
             remove(tmp)
             null
         }
