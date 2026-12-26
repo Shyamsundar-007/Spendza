@@ -27,7 +27,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Build debug APK, instrumentation APK and a debug-signed minified release (for smoke testing only)
         env:
@@ -75,7 +75,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest --stacktrace
       - name: Back with the keyboard open, key and gesture (API ${{ matrix.api }})
@@ -109,7 +109,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Build main (old) and this commit (new) with the same debug key
         run: |
           git worktree add ../base 34f882ffd33a864f0278ba127def75ed462f8f9b  # last pre-audit build (debug-build-42)
