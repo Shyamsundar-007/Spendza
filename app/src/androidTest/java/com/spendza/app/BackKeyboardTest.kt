@@ -1,7 +1,8 @@
 package com.spendza.app
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -42,7 +43,9 @@ class BackKeyboardTest {
     private fun sheetOpen() = rule.onAllNodesWithText("New expense").fetchSemanticsNodes().isNotEmpty()
     private fun field(index: Int) = rule.onAllNodes(hasSetTextAction())[index]
     private fun assertTyped(value: String) {
-        rule.onNode(hasSetTextAction() and hasText(value)).assertExists()
+        val fields = rule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
+            .map { it.config.getOrNull(SemanticsProperties.EditableText)?.text }
+        assertTrue("no field holds '$value'; fields hold $fields", value in fields)
     }
 
     private fun settle() {

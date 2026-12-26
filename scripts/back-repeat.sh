@@ -6,8 +6,9 @@ RUNNER="$APP.test/androidx.test.runner.AndroidJUnitRunner"
 adb install -t app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
 adb logcat -G 16M
+sleep 30
 OK=0; BAD=0
-for i in $(seq 1 30); do
+for i in $(seq 1 40); do
   adb shell am force-stop $APP
   adb logcat -c
   out=$(adb shell am instrument -w -e nav buttons -e class $APP.BackKeyboardTest "$RUNNER" 2>&1 | tr -d '\r')
