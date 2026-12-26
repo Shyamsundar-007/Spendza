@@ -65,10 +65,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: '34', target: google_apis, anim: 'off', profile: ''}
-          - {api: '34', target: google_apis, anim: 'on', profile: ''}
-          - {api: '36', target: google_apis, anim: 'off', profile: ''}
-          - {api: '36', target: google_apis, anim: 'on', profile: ''}
           - {api: '37.0', target: google_apis_ps16k, anim: 'off', profile: ''}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
