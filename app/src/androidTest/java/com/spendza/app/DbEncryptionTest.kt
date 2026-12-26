@@ -56,7 +56,7 @@ class DbEncryptionTest {
 
     @Test fun theAppDatabaseIsEncrypted() {
         runBlocking { AppDatabase.get(ctx).categoryDao().count() }
-        assertTrue(DbVault.encrypted)
+        // The file itself is the evidence: the status flag describes whichever database was prepared last.
         assertTrue(file("spendza.db").length() > 0)
         assertFalse(DbVault.isPlaintext(file("spendza.db")))
     }

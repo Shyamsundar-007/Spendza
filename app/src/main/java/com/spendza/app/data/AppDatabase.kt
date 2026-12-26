@@ -1,6 +1,7 @@
 package com.spendza.app.data
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -65,6 +66,9 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile private var instance: AppDatabase? = null
 
         val isOpen get() = instance != null
+
+        @VisibleForTesting
+        fun forget() = synchronized(this) { instance?.close(); instance = null }
 
         /** One shared instance for the UI and the reminder receivers. */
         fun get(context: Context): AppDatabase =
