@@ -1,7 +1,8 @@
 package com.spendza.app
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -42,7 +43,9 @@ class BackKeyboardTest {
     private fun sheetOpen() = rule.onAllNodesWithText("New expense").fetchSemanticsNodes().isNotEmpty()
     private fun field(index: Int) = rule.onAllNodes(hasSetTextAction())[index]
     private fun assertTyped(value: String) {
-        rule.onNode(hasSetTextAction() and hasText(value)).assertExists()
+        val fields = rule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
+            .map { it.config.getOrNull(SemanticsProperties.EditableText)?.text }
+        assertTrue("no field holds '$value'; fields hold $fields", value in fields)
     }
 
     private fun settle() {
@@ -85,6 +88,19 @@ class BackKeyboardTest {
         rule.waitForText("New expense")
     }
 
+    /**
+     * Flips the Repeat switch and confirms it took. A tap made while the sheet is still moving for the keyboard
+     * is occasionally ignored on CI emulators, so this setup step (not the Back checks) may tap again.
+     */
+    private fun setRepeat(on: Boolean) {
+        fun applied() = rule.onAllNodesWithText("Weekly").fetchSemanticsNodes().isNotEmpty() == on
+        for (attempt in 1..3) {
+            rule.onNode(isToggleable()).performScrollTo().performClick()
+            if (runCatching { rule.waitUntil(3_000) { applied() } }.isSuccess) return
+        }
+        assertTrue("Repeat switch did not change", applied())
+    }
+
     @Test
     fun firstBackHidesKeyboardAndSecondClosesForm() {
         openForm()
@@ -100,14 +116,14 @@ class BackKeyboardTest {
         openForm()
         field(0).performTextInput("250.50")
         rule.onAllNodesWithText("Bills").onLast().performScrollTo().performClick()
-        rule.onNode(isToggleable()).performScrollTo().performClick()
+        setRepeat(true)
         field(1).performScrollTo().performTextInput(note)
         backHidesOnlyTheKeyboard()
         assertTyped("250.50")
         assertTyped(note)
         rule.onNodeWithText("Weekly").assertExists()
         // Repeat was only switched on to prove it survives; switch it off so exactly one row is saved.
-        rule.onNode(isToggleable()).performScrollTo().performClick()
+        setRepeat(false)
         rule.onNodeWithText("Add expense").performScrollTo().performClick()
 
         val db = AppDatabase.get(instr.targetContext)
