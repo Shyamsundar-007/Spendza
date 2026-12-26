@@ -55,7 +55,7 @@ class AddExpenseDiagTest {
         rule.waitForText("New expense")
     }
     private fun close() {
-        rule.onNodeWithContentDescription("Close").performClick()
+        rule.onNodeWithContentDescription("Close").performScrollTo().performClick()
         rule.waitUntil(10_000) { !exists("New expense") }
     }
 
@@ -65,6 +65,7 @@ class AddExpenseDiagTest {
             open()
             if (variant == "settled") { within(5_000) { keyboardShown() }; Thread.sleep(1_000); rule.waitForIdle() }
             val before = "${where()} kb=${keyboardShown().takeIf { variant != "immediate" } ?: "unchecked"}"
+            if (variant == "touch") { button().performScrollTo(); rule.waitForIdle() }
             if (variant == "touch") device.wait(Until.findObject(By.text("Add expense")), 3_000)?.click()
             else button().performScrollTo().performClick()
             if (!within(5_000) { exists("Pick a category") }) {

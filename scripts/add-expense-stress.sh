@@ -19,17 +19,6 @@ run() {
   echo "RUN $1 $(echo "$out" | grep -E '^OK \(|^Tests run' | head -1)"
   echo "$out" > "stress-logs/$1-$2.txt"
 }
-for n in 1 2 3; do for m in firstTapImmediate firstTapSettled firstTapRealTouch; do run $m $n; done; done
-run closedKeyboard0 1
-run closedKeyboard1000 1
-adb shell am force-stop $APP
-instrument -e class $APP.AddExpenseStressVerifyTest | tee stress-logs/verify.txt
-run backKey 1
-adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural
-sleep 8
-echo "NAVMODE $(adb shell settings get secure navigation_mode | tr -d '\r')"
-run backGesture 1
-adb shell run-as $APP sh -c 'cd files && tar -cf - *.png 2>/dev/null' > stress-logs/shots.tar 2>/dev/null
-for f in $(adb shell run-as $APP ls files | tr -d '\r' | grep '\.png$'); do adb exec-out run-as $APP cat "files/$f" > "stress-logs/$f"; done
+for n in 1 2 3 4 5; do for m in firstTapImmediate firstTapSettled firstTapRealTouch; do run $m $n; done; done
 echo "=== RESULTS ==="
 adb logcat -d -s STRESS:I | tee stress-logs/results.txt
