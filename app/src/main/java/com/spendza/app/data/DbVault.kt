@@ -77,6 +77,7 @@ object DbVault {
             encrypted = true
             password
         } catch (e: Throwable) {
+            android.util.Log.w("SpendzaDb", "DIAG " + e.stackTraceToString().replace(Regex("x'[0-9a-f]+'"), "x'redacted'"))
             remove(tmp)
             null
         }
