@@ -6,6 +6,7 @@ adb shell am instrument -w -e class com.spendza.app.DbEncryptionTest $R
 adb shell am instrument -w -e class com.spendza.app.EmulatorTest $R
 adb shell am force-stop com.spendza.app
 adb logcat -c
-for i in 1 2 3; do adb shell am instrument -w -e phase locked -e class com.spendza.app.RecoveryScreenTest $R; done
+for i in 1 2 3 4 5 6; do adb shell am instrument -w -e phase locked -e class com.spendza.app.RecoveryScreenTest $R; done
+adb shell am instrument -w -e class com.spendza.app.DbEncryptionTest $R
 echo "--- key files"; adb shell run-as com.spendza.app ls -l no_backup databases
 echo "--- log"; adb logcat -d | grep -E "ComposeTimeout|FATAL EXCEPTION|DbVault|TestRunner|ActivityTaskManager.*spendza|ANR in" | head -60

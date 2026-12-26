@@ -1,12 +1,13 @@
 package com.spendza.app
 
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -14,8 +15,6 @@ import java.io.File
 /** Run alone in a fresh process: hides the database key, opens the app, then puts the key back. */
 @RunWith(AndroidJUnit4::class)
 class RecoveryScreenTest {
-    @get:Rule val rule = createEmptyComposeRule()
-
     @Test fun anUnreadableDatabaseShowsRecoveryInsteadOfCrashing() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("phase") == "locked")
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
@@ -25,7 +24,12 @@ class RecoveryScreenTest {
         check(key.renameTo(hidden))
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                rule.waitUntil(20_000) { rule.onAllNodesWithText("can't open your data", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                // Looks at the real screen, and prints it if the recovery message never appears.
+                val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+                if (!device.wait(Until.hasObject(By.textContains("open your data")), 30_000)) {
+                    val screen = java.io.ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString()
+                    fail("no recovery screen; showing: " + Regex("(?:text|content-desc|package)=\"([^\"]+)\"").findAll(screen).map { it.groupValues[1] }.distinct().joinToString(" | "))
+                }
             }
             check(before.contentEquals(ctx.getDatabasePath("spendza.db").readBytes())) { "the database changed" }
         } finally {
