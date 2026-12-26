@@ -24,19 +24,39 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.spendza.app.data.AppDatabase
+import com.spendza.app.data.DbVault
 import com.spendza.app.data.ThemeMode
 import com.spendza.app.ui.Sp
 import com.spendza.app.ui.SpendzaApp
 import com.spendza.app.ui.SpendzaTheme
 import com.spendza.app.ui.screens.LockScreen
+import com.spendza.app.ui.screens.RecoveryScreen
 
 class MainActivity : FragmentActivity() {
     private val vm: AppViewModel by viewModels()
     private var unlocked by mutableStateOf(false)
+    private var databaseLocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Opened before anything touches the view model: data that cannot be unlocked gets a screen, not a crash.
+        try {
+            AppDatabase.get(this)
+        } catch (e: DbVault.Locked) {
+            databaseLocked = true
+            setContent {
+                SpendzaTheme(isSystemInDarkTheme()) {
+                    RecoveryScreen(
+                        message = e.message.orEmpty(),
+                        onRetry = ::recreate,
+                        onStartEmpty = { DbVault.setAside(this); recreate() },
+                    )
+                }
+            }
+            return
+        }
         setContent {
             val prefs by vm.prefs.collectAsStateWithLifecycle()
             val p = prefs
@@ -68,12 +88,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (databaseLocked) return
         if (vm.prefs.value?.appLock == true) unlocked = false
     }
 
     override fun onStart() {
         super.onStart()
-        vm.onForeground()
+        if (!databaseLocked) vm.onForeground()
     }
 
     private fun tryUnlock() {

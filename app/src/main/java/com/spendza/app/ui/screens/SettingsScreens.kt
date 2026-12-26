@@ -63,6 +63,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import com.spendza.app.data.BackupCrypto
+import com.spendza.app.data.DbVault
 import com.spendza.app.AppViewModel
 import com.spendza.app.data.CategoryEntity
 import com.spendza.app.data.Currencies
@@ -94,9 +95,9 @@ import java.time.YearMonth
 
 private val PRIVACY_TEXT = listOf(
     "Spendza does not collect, send, sell or share any data. It has no internet permission, no account, no ads and no analytics.",
-    "What you enter (transactions, budgets, subscriptions, loans and settings) is stored only in the app's private storage on your phone. Android cloud backup is turned off.",
+    "What you enter (transactions, budgets, subscriptions, loans and settings) is stored only in the app's private storage on your phone, in a database encrypted with a key held by Android Keystore. Android cloud backup and device-to-device transfer are turned off, so move your data with a Spendza backup file.",
     "Files leave the app only when you export a CSV or a backup to a location you choose. Protect a backup with a password if it may be seen by others. CSV files are not encrypted.",
-    "Notifications are created on your phone. The optional app lock uses Android's screen lock or biometrics; Spendza never sees your fingerprint, face or PIN.",
+    "Notifications are created on your phone. While app lock is on, they do not show payment names or amounts. The optional app lock uses Android's screen lock or biometrics; Spendza never sees your fingerprint, face or PIN.",
     "Uninstalling the app or clearing its storage deletes its data. Exported files stay until you delete them.",
 ).joinToString("\n\n")
 
@@ -266,7 +267,7 @@ fun SettingsScreen(
                 }
             }
             Group("About") {
-                SettingRow(Icons.Outlined.Lock, "Spendza $version", "Stored only on this device. No account, no analytics, and the app has no internet permission.")
+                SettingRow(Icons.Outlined.Lock, "Spendza $version", "Stored only on this device" + (if (DbVault.encrypted) ", in an encrypted database" else "") + ". No account, no analytics, and the app has no internet permission.")
                 HorizontalDivider(color = c.border)
                 SettingRow(Icons.Outlined.Lock, "Privacy policy", "How Spendza handles your data", { privacy = true })
             }

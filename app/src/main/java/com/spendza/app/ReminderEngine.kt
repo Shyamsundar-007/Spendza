@@ -13,10 +13,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.spendza.app.data.AppDatabase
+import com.spendza.app.data.DbVault
+import com.spendza.app.data.PrefsRepository
 import com.spendza.app.data.Reminder
 import com.spendza.app.data.Reminders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -69,7 +72,8 @@ object ReminderEngine {
         }
     }
 
-    private fun build(ctx: Context, r: Reminder): Notification {
+    private fun build(ctx: Context, reminder: Reminder, appLocked: Boolean): Notification {
+        val r = forNotification(reminder, appLocked)
         val open = PendingIntent.getActivity(
             ctx, r.key.hashCode(), ctx.packageManager.getLaunchIntentForPackage(ctx.packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -91,6 +95,10 @@ object ReminderEngine {
             .build()
     }
 
+    /** With app lock on, a notification must not show what the lock is there to hide: no names, no amounts. */
+    fun forNotification(r: Reminder, appLocked: Boolean): Reminder =
+        if (appLocked) r.copy(title = "Spendza payment reminder", body = "A payment is due soon. Open Spendza to see it.", subText = "") else r
+
     /** Posts every reminder that is due today and has not been sent. Returns how many were posted. */
     suspend fun run(ctx: Context, db: AppDatabase, today: Long = LocalDate.now().toEpochDay()): Int = withContext(Dispatchers.IO) {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -98,9 +106,10 @@ object ReminderEngine {
         val due = Reminders.build(db.subscriptionDao().getAll(), db.loanDao().getAll(), today, sent)
         if (due.isEmpty() || !canNotify(ctx)) return@withContext 0
         ensureChannel(ctx)
+        val appLocked = PrefsRepository(ctx.applicationContext).flow.first().appLock
         val nm = ctx.getSystemService(NotificationManager::class.java)
         for (r in due) {
-            nm.notify(r.key.hashCode(), build(ctx, r))
+            nm.notify(r.key.hashCode(), build(ctx, r, appLocked))
             sent.add(r.key)
         }
         // Keep the sent list small: forget reminders for dates more than 90 days old.
@@ -130,6 +139,10 @@ private fun handle(receiver: BroadcastReceiver, context: Context) {
     ReminderEngine.schedule(app)
     val pending = receiver.goAsync()
     CoroutineScope(Dispatchers.IO).launch {
-        try { ReminderEngine.run(app, AppDatabase.get(app)) } finally { pending?.finish() }
+        try {
+            ReminderEngine.run(app, AppDatabase.get(app))
+        } catch (e: DbVault.Locked) {
+            // Nothing can be read; opening the app explains why.
+        } finally { pending?.finish() }
     }
 }

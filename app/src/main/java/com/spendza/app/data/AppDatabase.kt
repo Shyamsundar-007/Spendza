@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 /**
  * Version 2 adds Subscriptions and EMIs as four separate tables. Nothing existing is touched,
@@ -67,9 +68,13 @@ abstract class AppDatabase : RoomDatabase() {
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) { instance ?: build(context).also { instance = it } }
 
-        fun build(context: Context, name: String = "spendza.db"): AppDatabase =
-            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
+        /** Throws [DbVault.Locked] if the database is encrypted and cannot be opened. */
+        fun build(context: Context, name: String = "spendza.db"): AppDatabase {
+            val password = DbVault.prepare(context, name)
+            val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
                 .addMigrations(*MIGRATIONS)
-                .build()
+            if (password != null) builder.openHelperFactory(SupportOpenHelperFactory(password))
+            return builder.build()
+        }
     }
 }

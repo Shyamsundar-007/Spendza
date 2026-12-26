@@ -1,5 +1,9 @@
 package com.spendza.app.ui.screens
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -108,3 +112,27 @@ fun LockScreen(onUnlock: () -> Unit) {
         Gap(16)
     }
 }
+
+/** Shown only when the encrypted database cannot be opened. Nothing here deletes data. */
+@Composable
+fun RecoveryScreen(message: String, onRetry: () -> Unit, onStartEmpty: () -> Unit) {
+    val c = Sp.c
+    var confirm by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().background(c.bg).padding(28.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Spendza can't open your data", style = numStyle(22), color = c.ink)
+        Spacer(Modifier.height(12.dp))
+        Text("$message Restart the phone and try again. If it still fails, start empty and restore your .spzb backup.", color = c.inkMuted)
+        Spacer(Modifier.height(24.dp))
+        SpButton("Try again", onRetry, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        SpButton(
+            if (confirm) "Tap again to start empty (old data is kept)" else "Start empty",
+            { if (confirm) onStartEmpty() else confirm = true },
+            Modifier.fillMaxWidth(),
+        )
+    }
+}
+

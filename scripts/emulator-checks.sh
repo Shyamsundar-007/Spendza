@@ -81,6 +81,17 @@ adb shell am force-stop "$APP"
 run_instrument com.spendza.app.PersistenceTest "Data and settings persist after process restart"
 check_alarm "reminder alarm registered after relaunch"
 
+run_instrument com.spendza.app.DbEncryptionTest "Database encryption: migration, large history, failures, missing key"
+if [ "$(adb exec-out run-as $APP head -c 15 databases/spendza.db)" != "SQLite format 3" ]; then pass "database file on disk is encrypted"; else fail "database file is plaintext"; fi
+adb shell am instrument -w -e phase kill -e class com.spendza.app.DbEncryptionTest "$RUNNER" 2>&1 | tr -d '\r'
+out=$(adb shell am instrument -w -e phase verify -e class com.spendza.app.DbEncryptionTest "$RUNNER" 2>&1 | tr -d '\r')
+echo "$out"
+if echo "$out" | grep -q "^OK ("; then pass "process killed mid-encryption loses nothing"; else fail "data after interrupted encryption"; fi
+adb shell am force-stop "$APP"
+out=$(adb shell am instrument -w -e phase locked -e class com.spendza.app.RecoveryScreenTest "$RUNNER" 2>&1 | tr -d '\r')
+echo "$out"
+if echo "$out" | grep -q "^OK (1 test)"; then pass "unreadable database shows the recovery screen"; else fail "recovery screen"; fi
+
 if bash scripts/back-checks.sh buttons; then pass "Back closes only the keyboard (Back key)"; else fail "Back with keyboard open"; fi
 
 # Low memory: activities are destroyed as soon as they are left.

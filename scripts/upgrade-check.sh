@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upgrade from main's build to this commit, then downgrade, comparing every database row.
+# Upgrade from an earlier build to this commit, then reinstall, comparing every database row.
 set -eu
 APP=com.spendza.app
 dump() {
@@ -19,11 +19,25 @@ adb shell am instrument -w -e class $APP.EmulatorTest $APP.test/androidx.test.ru
 grep -q "^OK (" seed.txt
 dump before.sql
 echo "rows: $(grep -c '^INSERT' before.sql)"; [ "$(grep -c '^INSERT' before.sql)" -gt 10 ]
+RUNNER=$APP.test/androidx.test.runner.AndroidJUnitRunner
+# The new build encrypts the database, so rows are read through a readable copy made by the app's own key.
+dump_encrypted() {
+  adb shell am force-stop $APP
+  if [ "$(adb exec-out run-as $APP head -c 15 databases/spendza.db)" = "SQLite format 3" ]; then echo "::error::database is not encrypted"; exit 1; fi
+  adb shell am instrument -w -e export true -e class $APP.DbExportTest $RUNNER | tee export.txt
+  grep -q "^OK (1 test)" export.txt
+  rm -rf dbcopy; mkdir dbcopy
+  adb exec-out run-as $APP cat files/export.db > dbcopy/spendza.db
+  adb shell run-as $APP rm files/export.db
+  python3 -c "import sqlite3;print('\\n'.join(sorted(sqlite3.connect('dbcopy/spendza.db').iterdump())))" > "$1"
+}
 adb install -r -t app/build/outputs/apk/debug/app-debug.apk
-launch; dump upgraded.sql
-diff before.sql upgraded.sql && echo "PASS: upgrade keeps every row"
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+launch; dump_encrypted upgraded.sql
+diff before.sql upgraded.sql && echo "PASS: upgrade encrypts the database and keeps every row"
+# Builds from before encryption cannot read this database, so Android's downgrade refusal is what protects it.
 if adb install -r -t old/app-debug.apk > dg.txt 2>&1; then echo "::error::Android allowed a downgrade"; exit 1; fi
 grep -q VERSION_DOWNGRADE dg.txt && echo "PASS: Android refuses a normal downgrade"
-adb install -r -d -t old/app-debug.apk
-launch; dump downgraded.sql
-diff before.sql downgraded.sql && echo "PASS: forced downgrade opens the same database unchanged"
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+launch; dump_encrypted again.sql
+diff before.sql again.sql && echo "PASS: rows unchanged after reinstalling and restarting"
