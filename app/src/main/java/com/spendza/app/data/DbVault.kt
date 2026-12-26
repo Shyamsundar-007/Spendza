@@ -102,13 +102,29 @@ object DbVault {
     fun exportPlaintext(context: Context, name: String, out: File) {
         System.loadLibrary("sqlcipher")
         out.delete()
-        val db = open(context.getDatabasePath(name), password(readKey(context, name)))
+        val db = context.getDatabasePath(name)
+        val key = password(readKey(context, name))
+        val source = open(db, key)
+        val version = try { source.version } finally { source.close() }
+        copyInto(out, ByteArray(0), from = db, fromKey = key, version = version)
+    }
+
+    /**
+     * Creates [to] and copies everything in [from] into it (SQLCipher's export). The new file is the main database
+     * of the connection, so that connection is allowed to create it.
+     */
+    private fun copyInto(to: File, toKey: ByteArray, from: File, fromKey: ByteArray, version: Int) {
+        val target = SQLiteDatabase.openOrCreateDatabase(to.path, toKey, null, keepOnCorruption)
         try {
-            db.rawExecSQL("ATTACH DATABASE '${out.path.replace("'", "''")}' AS plain KEY ''")
-            db.rawExecSQL("SELECT sqlcipher_export('plain')")
-            db.rawExecSQL("DETACH DATABASE plain")
+            val path = from.path.replace("'", "''")
+            val key = String(fromKey, Charsets.US_ASCII)
+            val clause = if (key.isEmpty()) "''" else "\"$key\""
+            target.rawExecSQL("ATTACH DATABASE '$path' AS source KEY $clause")
+            target.rawExecSQL("SELECT sqlcipher_export('main', 'source')")
+            target.rawExecSQL("DETACH DATABASE source")
+            target.version = version // the export does not carry it over
         } finally {
-            db.close()
+            target.close()
         }
     }
 
@@ -132,16 +148,12 @@ object DbVault {
             check(text(source, "PRAGMA journal_mode=DELETE").equals("delete", ignoreCase = true))
             version = source.version
             expected = fingerprint(source)
-            val key = String(password, Charsets.US_ASCII)
-            source.rawExecSQL("ATTACH DATABASE '${tmp.path.replace("'", "''")}' AS enc KEY \"$key\"")
-            source.rawExecSQL("SELECT sqlcipher_export('enc')")
-            source.rawExecSQL("DETACH DATABASE enc")
         } finally {
             source.close()
         }
+        copyInto(tmp, password, from = plain, fromKey = ByteArray(0), version = version)
         val copy = open(tmp, password)
         try {
-            copy.version = version // sqlcipher_export does not carry it over
             check(text(copy, "PRAGMA integrity_check") == "ok")
             check(copy.version == version)
             check(fingerprint(copy) == expected) { "The encrypted copy differs" }
