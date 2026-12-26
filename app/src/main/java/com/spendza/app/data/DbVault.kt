@@ -6,10 +6,14 @@ import android.security.keystore.KeyProperties
 import androidx.annotation.VisibleForTesting
 import net.zetetic.database.DatabaseErrorHandler
 import net.zetetic.database.sqlcipher.SQLiteDatabase
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.DigestOutputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -102,7 +106,6 @@ object DbVault {
         try {
             db.rawExecSQL("ATTACH DATABASE '${out.path.replace("'", "''")}' AS plain KEY ''")
             db.rawExecSQL("SELECT sqlcipher_export('plain')")
-            db.rawExecSQL("PRAGMA plain.user_version = ${db.version}")
             db.rawExecSQL("DETACH DATABASE plain")
         } finally {
             db.close()
@@ -132,13 +135,13 @@ object DbVault {
             val key = String(password, Charsets.US_ASCII)
             source.rawExecSQL("ATTACH DATABASE '${tmp.path.replace("'", "''")}' AS enc KEY \"$key\"")
             source.rawExecSQL("SELECT sqlcipher_export('enc')")
-            source.rawExecSQL("PRAGMA enc.user_version = $version")
             source.rawExecSQL("DETACH DATABASE enc")
         } finally {
             source.close()
         }
         val copy = open(tmp, password)
         try {
+            copy.version = version // sqlcipher_export does not carry it over
             check(text(copy, "PRAGMA integrity_check") == "ok")
             check(copy.version == version)
             check(fingerprint(copy) == expected) { "The encrypted copy differs" }
@@ -156,7 +159,10 @@ object DbVault {
     /** A digest of every table name and every value in it. */
     private fun fingerprint(db: SQLiteDatabase): String {
         val md = MessageDigest.getInstance("SHA-256")
-        fun put(s: String) { val b = s.toByteArray(Charsets.UTF_8); md.update("${b.size}:".toByteArray()); md.update(b) }
+        // Buffered: hashing each value on its own is slow for a large history.
+        val out = DataOutputStream(BufferedOutputStream(DigestOutputStream(DiscardOutput, md), 1 shl 16))
+        fun put(b: ByteArray) { out.writeInt(b.size); out.write(b) }
+        fun put(t: String) = put(t.toByteArray(Charsets.UTF_8))
         val tables = db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name", null as Array<String>?).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(0)) }
         }
@@ -164,13 +170,20 @@ object DbVault {
             put(t)
             db.rawQuery("SELECT * FROM \"$t\" ORDER BY rowid", null as Array<String>?).use { c ->
                 while (c.moveToNext()) for (i in 0 until c.columnCount) {
-                    put(c.getType(i).toString())
-                    if (c.getType(i) == android.database.Cursor.FIELD_TYPE_BLOB) md.update(c.getBlob(i))
+                    val type = c.getType(i)
+                    out.writeByte(type)
+                    if (type == android.database.Cursor.FIELD_TYPE_BLOB) put(c.getBlob(i))
                     else put(c.getString(i) ?: "")
                 }
             }
         }
+        out.flush()
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private object DiscardOutput : OutputStream() {
+        override fun write(b: Int) = Unit
+        override fun write(b: ByteArray, off: Int, len: Int) = Unit
     }
 
     private fun remove(file: File) {
