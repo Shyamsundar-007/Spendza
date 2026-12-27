@@ -1,0 +1,83 @@
+name: Temporary test APK v81
+
+on:
+  push:
+    branches: [temp-apk-v81]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SPENDZA_VERSION_CODE: "81"
+      SPENDZA_SIGN_RELEASE_WITH_DEBUG: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8aad62b7be031e52b0bc5362831d3b6791757627
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Limit native code to arm64-v8a (build-time only, not committed)
+        run: |
+          test "$(git rev-parse HEAD)" = "8aad62b7be031e52b0bc5362831d3b6791757627"
+          printf '\nandroid { defaultConfig { ndk { abiFilters += "arm64-v8a" } } }\n' >> app/build.gradle.kts
+      - name: Unit tests, lint, minified release
+        run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease --stacktrace
+      - name: Verify APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir dist
+          APK=dist/Spendza-1.0.0-v81-arm64.apk
+          cp app/build/outputs/apk/release/app-release.apk $APK
+          "$BT"/apksigner verify -v --print-certs $APK | grep -E "Verified using v2|DN:" | sed 's/^/INFO /'
+          "$BT"/aapt2 dump badging $APK | grep -E "^package:|sdkVersion|native-code" | sed 's/^/INFO /'
+          "$BT"/aapt2 dump badging $APK | grep -q "package: name='com.spendza.app' versionCode='81'"
+          if "$BT"/aapt2 dump badging $APK | grep -qE "testOnly|application-debuggable"; then exit 1; fi
+          if "$BT"/aapt2 dump permissions $APK | grep -qi INTERNET; then exit 1; fi
+          "$BT"/zipalign -c -P 16 4 $APK
+          unzip -tq $APK
+          echo "INFO bytes=$(stat -c %s $APK) sha256=$(sha256sum $APK | cut -d' ' -f1)"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch on Android 17
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: '37.0'
+          arch: x86_64
+          target: google_apis_ps16k
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          script: bash -c 'adb install dist/Spendza-1.0.0-v81-arm64.apk && adb shell monkey -p com.spendza.app -c android.intent.category.LAUNCHER 1 && sleep 30 && adb shell pidof com.spendza.app && adb shell uiautomator dump /sdcard/u.xml && adb shell cat /sdcard/u.xml | grep -q Settings && echo INFO installed, launched and reached Home'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-v81
+          path: dist/*.apk
+
+  publish:
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Put the APK alone on a new download branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $GITHUB_RUN_ID -n apk-v81 -D "$RUNNER_TEMP/out"
+          git switch --orphan apk-download-v81
+          cp "$RUNNER_TEMP/out/Spendza-1.0.0-v81-arm64.apk" .
+          git add Spendza-1.0.0-v81-arm64.apk
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -m "Test APK from 8aad62b7be031e52b0bc5362831d3b6791757627"
+          git push origin apk-download-v81
