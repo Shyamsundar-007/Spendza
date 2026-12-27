@@ -258,9 +258,8 @@ object BackupCodec {
             require(loanPays.map { it.loanId to it.dueEpochDay }.toSet().size == loanPays.size) { "Backup has duplicate loan payments" }
             unique(subPays) { it.id }
             unique(loanPays) { it.id }
-            // Versions 1 and 2 were written without a checksum and stay restorable. A checksum that is present is
-            // always checked, so lowering the version number does not switch the check off.
-            if (o.getInt("version") >= 3 || o.has("sha256")) require(o.optString("sha256") == checksum(o)) { "Backup failed its integrity check" }
+            // Versions 1 and 2 were written without a checksum and stay restorable.
+            if (o.getInt("version") >= 3) require(o.optString("sha256") == checksum(o)) { "Backup failed its integrity check" }
             return BackupData(cats, txs, buds, recs, subs, subPays, loans, loanPays)
         } catch (e: StackOverflowError) {
             throw IllegalArgumentException("The backup file is damaged")

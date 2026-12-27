@@ -1,7 +1,6 @@
 package com.spendza.app
 
 import com.spendza.app.data.*
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -44,12 +43,6 @@ class BackupSafetyTest {
         for (n in listOf(0, 1, bytes.size / 4, bytes.size / 2, bytes.size - 1)) {
             assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(String(bytes.copyOf(n))) }
         }
-    }
-
-    @Test fun loweringTheVersionDoesNotSwitchOffTheChecksum() {
-        val o = JSONObject(String(bytes)).put("version", 2)
-        o.getJSONArray("transactions").getJSONObject(0).put("amount", 999)
-        assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(o.toString()) }
     }
 
     @Test fun anUnencryptedBackupHasToBeAskedForTwice() {

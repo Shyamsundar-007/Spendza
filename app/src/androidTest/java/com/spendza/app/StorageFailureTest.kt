@@ -78,10 +78,17 @@ class StorageFailureTest {
         runBlocking { db.categoryDao().insertAll(listOf(cat)); db.transactionDao().insertAll(txs(10)) }
         val before = runBlocking { db.transactionDao().getAll() }
         val sql = db.openHelper.writableDatabase
-        val pages = sql.query("PRAGMA page_count").use { it.moveToFirst(); it.getLong(0) }
-        sql.query("PRAGMA max_page_count = $pages").use { it.moveToFirst() }
+        // The cap belongs to a connection, so it is set inside a transaction: that is the one restore writes with.
+        sql.beginTransaction()
+        try {
+            val pages = sql.query("PRAGMA page_count").use { it.moveToFirst(); it.getLong(0) }
+            val cap = sql.query("PRAGMA max_page_count = $pages").use { it.moveToFirst(); it.getLong(0) }
+            assertEquals(pages, cap)
+            sql.setTransactionSuccessful()
+        } finally { sql.endTransaction() }
         val failed = runCatching { runBlocking { repo.restore(BackupData(listOf(cat), txs(5_000), emptyList(), emptyList())) } }
-        assertTrue("the restore should not fit", failed.isFailure)
+        val error = failed.exceptionOrNull()
+        assertTrue("the restore should run out of space, got $error", error.toString().contains("full", ignoreCase = true))
         assertEquals(before, runBlocking { db.transactionDao().getAll() })
         db.close()
         clean(name)
