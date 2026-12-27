@@ -115,24 +115,26 @@ fun LockScreen(onUnlock: () -> Unit) {
 
 /** Shown only when the encrypted database cannot be opened. Nothing here deletes data. */
 @Composable
-fun RecoveryScreen(message: String, onRetry: () -> Unit, onStartEmpty: () -> Unit) {
+fun RecoveryScreen(message: String, onRetry: () -> Unit, onStartEmpty: () -> Unit, hasData: Boolean = true) {
     val c = Sp.c
     var confirm by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().background(c.bg).padding(28.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Spendza can't open your data", style = numStyle(22), color = c.ink)
+        Text(if (hasData) "Spendza can't open your data" else "Spendza can't set up secure storage", style = numStyle(22), color = c.ink)
         Spacer(Modifier.height(12.dp))
-        Text("$message Restart the phone and try again. If it still fails, start empty and restore your .spzb backup.", color = c.inkMuted)
+        Text("$message Restart the phone and try again." + (if (hasData) " If it still fails, start empty and restore your .spzb backup." else ""), color = c.inkMuted)
         Spacer(Modifier.height(24.dp))
         SpButton("Try again", onRetry, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
-        SpButton(
-            if (confirm) "Tap again to start empty (old data is kept)" else "Start empty",
-            { if (confirm) onStartEmpty() else confirm = true },
-            Modifier.fillMaxWidth(),
-        )
+        if (hasData) {
+            Spacer(Modifier.height(12.dp))
+            SpButton(
+                if (confirm) "Tap again to start empty (old data is kept)" else "Start empty",
+                { if (confirm) onStartEmpty() else confirm = true },
+                Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 

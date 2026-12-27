@@ -337,8 +337,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Never produce a file that restore would refuse to open.
         if (bytes.size > MAX_BACKUP_BYTES) error("Your history is too large for a backup file. Use Export to CSV and report this.")
-        write(uri, bytes)
-        if (!read(uri).contentEquals(bytes)) error("The backup could not be verified. Please try again.")
+        withContext(Dispatchers.IO) {
+            val files = getApplication<Application>().contentResolver
+            BackupFile.writeVerified(
+                bytes,
+                open = { files.openOutputStream(uri, "wt") ?: error("Could not open the file") },
+                readBack = { (files.openInputStream(uri) ?: error("Could not open the file")).use { it.readBytes() } },
+            )
+        }
         ok(if (password.isEmpty()) "Backup saved (not password protected)" else "Encrypted backup saved")
     }
 

@@ -149,6 +149,7 @@ private fun PasswordDialog(
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var plainConfirmed by remember { mutableStateOf(false) }
     val colors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = c.brand, unfocusedBorderColor = c.border, focusedTextColor = c.ink, unfocusedTextColor = c.ink,
         cursorColor = c.brand, focusedLabelColor = c.brand, unfocusedLabelColor = c.inkMuted,
@@ -161,7 +162,7 @@ private fun PasswordDialog(
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = c.inkMuted)
                 Gap(12)
                 OutlinedTextField(
-                    pw, { pw = it; error = null }, label = { Text(if (confirm) "Password (optional)" else "Password") },
+                    pw, { pw = it; error = null; plainConfirmed = false }, label = { Text(if (confirm) "Password (optional)" else "Password") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = colors,
                     shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
@@ -180,12 +181,9 @@ private fun PasswordDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                when {
-                    !confirm && pw.isEmpty() -> error = "Enter the password"
-                    confirm && pw.isNotEmpty() && pw.length < BackupCrypto.MIN_NEW_PASSWORD -> error = "Use at least ${BackupCrypto.MIN_NEW_PASSWORD} characters"
-                    confirm && pw.isNotEmpty() && pw != pw2 -> error = "Passwords don't match"
-                    else -> onOk(pw)
-                }
+                val problem = if (confirm) BackupCrypto.newPasswordProblem(pw, pw2, plainConfirmed) else if (pw.isEmpty()) "Enter the password" else null
+                if (problem == BackupCrypto.PLAIN_WARNING) plainConfirmed = true
+                if (problem != null) error = problem else onOk(pw)
             }) { Text(okLabel, color = c.brand) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.inkMuted) } },
@@ -267,7 +265,7 @@ fun SettingsScreen(
                 }
             }
             Group("About") {
-                SettingRow(Icons.Outlined.Lock, "Spendza $version", "Stored only on this device" + (if (DbVault.encrypted) ", in an encrypted database" else "") + ". No account, no analytics, and the app has no internet permission.")
+                SettingRow(Icons.Outlined.Lock, "Spendza $version", "Stored only on this device" + (if (DbVault.encrypted) ", in an encrypted database" else ", not yet encrypted (free some storage, then restart the phone)") + ". No account, no analytics, and the app has no internet permission.")
                 HorizontalDivider(color = c.border)
                 SettingRow(Icons.Outlined.Lock, "Privacy policy", "How Spendza handles your data", { privacy = true })
             }

@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   actions: read
+  security-events: read
 
 jobs:
   security:
@@ -51,6 +52,22 @@ jobs:
             exit 1
           fi
           echo "Emulator tests passed for $GITHUB_SHA."
+
+      - name: Require a passing CodeQL analysis with no open alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OK=$(gh run list --workflow codeql.yml --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion=="success")] | length')
+          if [ "${OK:-0}" -lt 1 ]; then
+            echo "::error::CodeQL has not passed for commit $GITHUB_SHA. Wait for it to pass (or run it) and try again."
+            exit 1
+          fi
+          OPEN=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100" --jq length)
+          if [ "$OPEN" != "0" ]; then
+            echo "::error::There are $OPEN open code scanning alerts on main."
+            exit 1
+          fi
+          echo "CodeQL passed with no open alerts."
 
       - uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 

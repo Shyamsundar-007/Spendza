@@ -99,8 +99,8 @@ jobs:
       fail-fast: false
       matrix:
         api: [34, 36]
-        # debug-build-42 (before the audit) and main before database encryption
-        base: ['34f882ffd33a864f0278ba127def75ed462f8f9b', 'e23e7a84bd5eeb6a5ef78d2e24d7df50ea663344']
+        # debug-build-42 (before the audit), main before database encryption, and the encrypted build tested on a phone (v80)
+        base: ['34f882ffd33a864f0278ba127def75ed462f8f9b', 'e23e7a84bd5eeb6a5ef78d2e24d7df50ea663344', '8bea341c8bcd94e7f79f76028a4cb6a150efc484']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

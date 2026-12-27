@@ -29,10 +29,12 @@ import javax.crypto.spec.GCMParameterSpec
  * The rule everywhere here: never delete or overwrite data that has not been proven readable somewhere else.
  *  - An existing unencrypted database is copied into a new encrypted file, compared row by row, and only then
  *    moved over the original in one atomic step. Any failure leaves the original in use, to be retried next start.
+ *  - A new install never starts an unencrypted database: if encryption cannot be set up, nothing is created.
  *  - An encrypted database whose key cannot be read is reported ([Locked]) and left exactly as it is.
  */
 object DbVault {
-    class Locked(message: String) : IllegalStateException(message)
+    /** [hasData] is false when this is a new install that could not set up encryption: nothing exists to lose. */
+    class Locked(message: String, val hasData: Boolean = true) : IllegalStateException(message)
 
     /** False while the app is still using an unencrypted database because encrypting it has not succeeded. */
     @Volatile var encrypted = false
@@ -40,6 +42,12 @@ object DbVault {
 
     /** Lets a test stop the process at the worst moment: after verification, before the swap. */
     @VisibleForTesting var beforeSwap: (() -> Unit)? = null
+
+    /** Lets a test make encryption setup fail. */
+    @VisibleForTesting var failSetup: (() -> Unit)? = null
+
+    /** Only JVM tests, which cannot load the native library, turn this off. */
+    @VisibleForTesting var requireForNewData = true
 
     private const val ALIAS = "spendza_db_key"
     private const val PLAIN_HEADER = "SQLite format 3\u0000"
@@ -78,6 +86,7 @@ object DbVault {
         }
         return try {
             System.loadLibrary("sqlcipher")
+            failSetup?.invoke()
             db.parentFile?.mkdirs()
             val password = password(runCatching { readKey(ctx, name) }.getOrNull() ?: createKey(ctx, name))
             if (exists) encrypt(db, tmp, password)
@@ -86,6 +95,7 @@ object DbVault {
         } catch (e: Throwable) {
             android.util.Log.w("SpendzaDb", "Database encryption postponed: " + e.javaClass.simpleName)
             remove(tmp)
+            if (!exists && requireForNewData) throw Locked("Secure storage could not be set up, so nothing has been saved.", hasData = false)
             null
         }
     }

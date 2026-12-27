@@ -81,6 +81,7 @@ adb shell am force-stop "$APP"
 run_instrument com.spendza.app.PersistenceTest "Data and settings persist after process restart"
 check_alarm "reminder alarm registered after relaunch"
 
+run_instrument com.spendza.app.StorageFailureTest "Full disk and encryption setup failures lose nothing"
 run_instrument com.spendza.app.DbEncryptionTest "Database encryption: migration, large history, failures, missing key"
 if [ "$(adb exec-out run-as $APP head -c 15 databases/spendza.db)" != "SQLite format 3" ]; then pass "database file on disk is encrypted"; else fail "database file is plaintext"; fi
 adb shell am instrument -w -e phase kill -e class com.spendza.app.DbEncryptionTest "$RUNNER" 2>&1 | tr -d '\r'

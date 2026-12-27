@@ -72,6 +72,7 @@ class MainActivity : FragmentActivity() {
                 SpendzaTheme(isSystemInDarkTheme()) {
                     RecoveryScreen(
                         message = e.message.orEmpty(),
+                        hasData = e.hasData,
                         onRetry = ::recreate,
                         onStartEmpty = { DbVault.setAside(this); recreate() },
                     )

@@ -258,8 +258,9 @@ object BackupCodec {
             require(loanPays.map { it.loanId to it.dueEpochDay }.toSet().size == loanPays.size) { "Backup has duplicate loan payments" }
             unique(subPays) { it.id }
             unique(loanPays) { it.id }
-            // Versions 1 and 2 were written without a checksum and stay restorable.
-            if (o.getInt("version") >= 3) require(o.optString("sha256") == checksum(o)) { "Backup failed its integrity check" }
+            // Versions 1 and 2 were written without a checksum and stay restorable. A checksum that is present is
+            // always checked, so lowering the version number does not switch the check off.
+            if (o.getInt("version") >= 3 || o.has("sha256")) require(o.optString("sha256") == checksum(o)) { "Backup failed its integrity check" }
             return BackupData(cats, txs, buds, recs, subs, subPays, loans, loanPays)
         } catch (e: StackOverflowError) {
             throw IllegalArgumentException("The backup file is damaged")
@@ -267,6 +268,20 @@ object BackupCodec {
             throw e
         } catch (e: Exception) {
             throw IllegalArgumentException("The backup file is damaged (problem in $part)")
+        }
+    }
+}
+
+/** Writes a backup and proves it by reading it back. A failure (such as a full disk) is never reported as success. */
+object BackupFile {
+    const val INCOMPLETE = "The backup was not saved completely. Don't rely on that file: keep your previous backup and try again under a new name."
+
+    fun writeVerified(bytes: ByteArray, open: () -> java.io.OutputStream, readBack: () -> ByteArray) {
+        try {
+            open().use { it.write(bytes) }
+            check(readBack().contentEquals(bytes))
+        } catch (e: Exception) {
+            throw IllegalStateException(INCOMPLETE, e)
         }
     }
 }
@@ -282,6 +297,15 @@ object BackupCrypto {
     private const val ITER = 600_000
     /** For new backups only. Existing files open with whatever password they were made with. */
     const val MIN_NEW_PASSWORD = 8
+    const val PLAIN_WARNING = "Without a password, anyone who gets this file can read it. Tap again to save it anyway."
+
+    /** Why a new backup cannot be saved yet, or null. An unencrypted one has to be asked for twice. */
+    fun newPasswordProblem(pw: String, repeat: String, plainConfirmed: Boolean): String? = when {
+        pw.isEmpty() -> if (plainConfirmed) null else PLAIN_WARNING
+        pw.length < MIN_NEW_PASSWORD -> "Use at least $MIN_NEW_PASSWORD characters"
+        pw != repeat -> "Passwords don't match"
+        else -> null
+    }
 
     private fun hasMagic(b: ByteArray, m: ByteArray) = b.size > m.size && b.copyOfRange(0, m.size).contentEquals(m)
 

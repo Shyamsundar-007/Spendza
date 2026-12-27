@@ -101,7 +101,11 @@ class CategoryManagementTest {
         assertEquals(14, all().size)
     }
 
-    private fun fileDb(name: String): AppDatabase = AppDatabase.build(ctx, name)
+    // The JVM has no SQLCipher library, so these migration tests use a plain file database.
+    private fun fileDb(name: String): AppDatabase {
+        com.spendza.app.data.DbVault.requireForNewData = false
+        return try { AppDatabase.build(ctx, name) } finally { com.spendza.app.data.DbVault.requireForNewData = true }
+    }
 
     /** Turns a database created by this version into what a version-2 install looks like on disk. */
     private fun makeItLookLikeVersion2(name: String) {
