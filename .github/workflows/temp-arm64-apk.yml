@@ -1,0 +1,132 @@
+name: Temporary ARM64 APK delivery
+
+on:
+  push:
+    branches: [temp-arm64-apk]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SPENDZA_VERSION_CODE: "80"
+      SPENDZA_SIGN_RELEASE_WITH_DEBUG: "true"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8bea341c8bcd94e7f79f76028a4cb6a150efc484
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Inspect the earlier APKs
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          gh run download 52058995290 -R $GITHUB_REPOSITORY -D "$RUNNER_TEMP/failed"
+          gh release download debug-build-60 -R $GITHUB_REPOSITORY -p Spendza-debug.apk -D "$RUNNER_TEMP/b60"
+          for f in $(find "$RUNNER_TEMP/failed" "$RUNNER_TEMP/b60" -name '*.apk'); do
+            echo "INFO == $(basename $f) $(stat -c %s $f) bytes"
+            "$BT"/apksigner verify -v --print-certs $f | grep -E "Verified using|SHA-256" | sed 's/^/INFO /'
+            "$BT"/aapt2 dump badging $f | grep -E "^package:|sdkVersion|native-code|testOnly" | sed 's/^/INFO /'
+            "$BT"/zipalign -c -P 16 4 $f && echo "INFO alignment OK"
+            python3 -c "import zipfile,sys,collections;c=collections.Counter();[c.update({('/'.join(i.filename.split('/')[:2]) if i.filename.startswith('lib/') else ('dex' if i.filename.endswith('.dex') else 'other')):i.compress_size}) for i in zipfile.ZipFile(sys.argv[1]).infolist()];print('INFO sizes',dict(c))" $f
+          done
+      - name: Limit native code to arm64-v8a (build-time only, not committed)
+        run: |
+          printf '\nandroid { defaultConfig { ndk { abiFilters += "arm64-v8a" } } }\n' >> app/build.gradle.kts
+          git diff --stat
+      - name: Unit tests, lint, minified release
+        run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease --stacktrace
+      - name: Verify APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir dist
+          APK=dist/Spendza-1.0.0-arm64.apk
+          cp app/build/outputs/apk/release/app-release.apk $APK
+          "$BT"/apksigner verify -v --print-certs $APK | grep -E "Verified using|DN:|SHA-256" | sed 's/^/INFO /'
+          "$BT"/aapt2 dump badging $APK | grep -E "^package:|sdkVersion|native-code|launchable-activity" | sed 's/^/INFO /'
+          "$BT"/aapt2 dump badging $APK | grep -q "package: name='com.spendza.app'"
+          if "$BT"/aapt2 dump badging $APK | grep -qE "testOnly|application-debuggable"; then exit 1; fi
+          if "$BT"/aapt2 dump permissions $APK | grep -qi INTERNET; then exit 1; fi
+          "$BT"/zipalign -c -P 16 4 $APK
+          unzip -t $APK > /dev/null
+          unzip -l $APK | grep "lib/" | sed 's/^/INFO /'
+          for so in $(unzip -Z1 $APK 'lib/*'); do unzip -p $APK $so > x.so; echo "INFO $so LOAD $(readelf -lW x.so | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ') $(readelf -h x.so | grep Machine)"; done
+          rm x.so
+          echo "INFO bytes=$(stat -c %s $APK) sha256=$(sha256sum $APK | cut -d' ' -f1)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-apk
+          path: dist/*.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install this ARM64 APK on Android 17
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: '37.0'
+          arch: x86_64
+          target: google_apis_ps16k
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          script: bash -c 'echo INFO abilist $(adb shell getprop ro.product.cpu.abilist); adb install dist/Spendza-1.0.0-arm64.apk && adb shell monkey -p com.spendza.app -c android.intent.category.LAUNCHER 1 && sleep 30 && echo INFO pid $(adb shell pidof com.spendza.app) && adb shell uiautomator dump /sdcard/u.xml && adb shell cat /sdcard/u.xml | grep -q Settings && echo INFO ARM64 APK installed and reached Home'
+
+  android17-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8bea341c8bcd94e7f79f76028a4cb6a150efc484
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Build debug, test and minified release APKs (all architectures)
+        env:
+          SPENDZA_SIGN_RELEASE_WITH_DEBUG: "true"
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleRelease --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Full emulator suite on Android 17
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: '37.0'
+          arch: x86_64
+          target: google_apis_ps16k
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          script: bash scripts/emulator-checks.sh
+
+  publish:
+    needs: [apk, android17-tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Put the APK alone on a new download branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $GITHUB_RUN_ID -n arm64-apk -D "$RUNNER_TEMP/out"
+          git switch --orphan apk-download-v80
+          cp "$RUNNER_TEMP/out/Spendza-1.0.0-arm64.apk" .
+          git add Spendza-1.0.0-arm64.apk
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -m "APK for phone testing from 8bea341c8bcd94e7f79f76028a4cb6a150efc484"
+          git push origin apk-download-v80
