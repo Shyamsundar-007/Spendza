@@ -4,7 +4,7 @@ Effective 26 December 2026. Applies to the Android app Spendza (`com.spendza.app
 
 Spendza does not collect, send, sell or share any data. It has no internet permission, no account, no ads and no analytics.
 
-What you enter (transactions, budgets, subscriptions, loans and settings) is stored only in the app's private storage on your phone, in a database encrypted with a key held by Android Keystore. Android cloud backup and device-to-device transfer are turned off, so move your data with a Spendza backup file.
+What you enter (transactions, budgets, subscriptions, loans and settings) is stored only in the app's private storage on your phone, in a database encrypted with a key held by Android Keystore. If a phone cannot complete the encryption (for example, when storage is full), the data stays in private app storage unencrypted and the app tries again at the next start; Settings says “encrypted database” only when it is encrypted. Android cloud backup and device-to-device transfer are turned off, so move your data with a Spendza backup file.
 
 Files leave the app only when you export a CSV or a backup to a location you choose. Protect a backup with a password if it may be seen by others. CSV files are not encrypted.
 

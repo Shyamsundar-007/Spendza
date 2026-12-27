@@ -4,7 +4,7 @@ For a Windows PC. No Android Studio needed. Spendza is package `com.spendza.app`
 
 ## Already done
 - Release builds are minified, not debuggable, target Android 16 (API 36) and have no internet permission.
-- CI runs unit tests, lint, secret and dependency scans, emulator and upgrade tests on Android 14 and 16, and signs a
+- CI runs unit tests, lint, secret and dependency scans, emulator tests on Android 14, 16 and 17, upgrade tests on Android 14 and 16, and signs a
   test APK and AAB with a **throwaway** key (deleted in the same step, never uploaded).
 - `scripts/setup-release.ps1` is tested on Windows PowerShell 5.1 with a fake GitHub CLI. It has **not** yet been run
   with your real GitHub login, and the Release workflow has not yet run with a real key.
@@ -17,6 +17,8 @@ For a Windows PC. No Android Studio needed. Spendza is package `com.spendza.app`
 - If you already created a Spendza keystore: that file and its password. Do not create another.
 
 ## 1. Run the script
+First make sure the security-hardening work has been merged into `main`: the script builds whatever `main` holds.
+
 Open **PowerShell** (not as administrator) and paste:
 
 ```powershell
