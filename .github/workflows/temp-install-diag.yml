@@ -1,0 +1,46 @@
+name: Temporary install diagnosis (no build)
+
+on:
+  push:
+    branches: [temp-install-diag]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Inspect the published APK
+        run: |
+          curl -fsSL -o a.apk https://raw.githubusercontent.com/Shyamsundar-007/Spendza/apk-download-v80/Spendza-1.0.0-arm64.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "INFO sha256 $(sha256sum a.apk | cut -d' ' -f1) bytes $(stat -c %s a.apk)"
+          unzip -tq a.apk | sed 's/^/INFO /'
+          "$BT"/aapt2 dump badging a.apk | sed 's/^/INFO /'
+          "$BT"/aapt2 dump xmltree --file AndroidManifest.xml a.apk | grep -E "testOnly|debuggable|sharedUserId|extractNativeLibs|hasCode|installLocation|uses-library|uses-split|isSplitRequired|E: permission|authorities" | sed 's/^/INFO /' || true
+          "$BT"/apksigner verify -v --print-certs --min-sdk-version 26 a.apk | sed 's/^/INFO /'
+          "$BT"/zipalign -c -P 16 4 a.apk && echo "INFO zipalign OK"
+          unzip -Zv a.apk resources.arsc | grep -E "compression method" | sed 's/^/INFO arsc /'
+          unzip -Z a.apk 'lib/*' classes*.dex | sed 's/^/INFO /'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: ADB install on Android 17
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: '37.0'
+          arch: x86_64
+          target: google_apis_ps16k
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          script: |
+            adb logcat -c
+            echo "INFO adb install: $(adb install a.apk 2>&1 | tr '\n' ' ')"
+            adb uninstall com.spendza.app
+            adb push a.apk /data/local/tmp/a.apk
+            echo "INFO pm install: $(adb shell pm install -i com.android.chrome /data/local/tmp/a.apk 2>&1 | tr '\n' ' ')"
+            adb logcat -d | grep -E "INSTALL_|PackageManager.*(spendza|[Ff]ail)" | head -40 | sed 's/^/INFO log /' || true
